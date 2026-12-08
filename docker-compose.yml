@@ -21,9 +21,14 @@ services:
 
   # Тестовый стенд (staging.talk.perveev.com): тот же код, своя база на условных данных, без ключей —
   # DaData и отчётность в песочнице, распознавание PDF выключено. Сюда выкатывается и проверяется до рабочего сайта:
-  #   docker compose up -d --build staging   (проверка)   docker compose up -d --build app
+  #   STAGING_SOURCE_DIR=../talk-staging STAGING_REVISION=<commit> docker compose up -d --build --no-deps staging
+  # Рабочий контейнер собирается только после явного решения: docker compose up -d --build --no-deps app
   staging:
-    build: .
+    build:
+      context: ${STAGING_SOURCE_DIR:-.}
+      args:
+        BUILD_REVISION: ${STAGING_REVISION:-unknown}
+    image: talk-proto-staging:${STAGING_REVISION:-local}
     restart: unless-stopped
     environment:
       DATA_DIR: /data

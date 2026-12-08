@@ -10,6 +10,11 @@ RUN cd /ews && python gen_data.py
 
 FROM node:24-bookworm-slim
 
+# Хеш исходного коммита передаётся сборкой. Нужен, чтобы стенд и рабочий
+# контейнер можно было однозначно сопоставить с версией репозитория.
+ARG BUILD_REVISION=unknown
+LABEL org.opencontainers.image.revision=$BUILD_REVISION
+
 ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/data \
