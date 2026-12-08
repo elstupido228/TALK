@@ -4,7 +4,11 @@ name: talk-proto
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        BUILD_REVISION: ${APP_REVISION:-unknown}
+    image: talk-proto-app:${APP_REVISION:-local}
     restart: unless-stopped
     env_file:
       - path: .env
