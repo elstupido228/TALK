@@ -96,6 +96,8 @@ details.explain .body p{color:var(--ink)}
 .lead{font-size:14px;color:var(--muted);max-width:80ch}
 /* матрицы */
 .matrix td.cell{text-align:center;font-family:var(--f-num);min-width:70px}
+.matrix button.cell-link{all:unset;cursor:pointer;display:block;min-width:100%;padding:7px 10px;margin:-7px -10px;text-align:center;color:inherit}
+.matrix button.cell-link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .matrix td.diag{background:var(--sunken)}
 /* карточка */
 .card-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
@@ -207,6 +209,9 @@ details.explain .body p{color:var(--ink)}
     <div class="panel">
       <div class="panel-head"><h2>Клиенты</h2><span class="muted small" id="listMeta"></span></div>
       <div class="filters">
+        <button type="button" class="btn ghost sm" id="attentionBtn">Требуют внимания</button>
+        <button type="button" class="btn ghost sm" id="clearSelection" hidden>Сбросить выборку</button>
+        <span class="muted small" id="selectionMeta"></span>
         <label class="f" for="fZone">Зона<select id="fZone"><option value="">Все</option><option value="red">Красная</option><option value="yellow">Жёлтая</option><option value="green">Зелёная</option><option value="grey">Просрочка 30+ и дефолт</option></select></label>
         <label class="f" for="fSector">Отрасль<select id="fSector"><option value="">Все</option></select></label>
         <label class="f" for="fMove">Изменение<select id="fMove"><option value="">Любое</option><option value="worse">Ухудшение зоны за месяц</option></select></label>
@@ -462,7 +467,8 @@ function renderPortfolio() {
   $("migMeta").textContent = STATE.prev_date ? `${fdate(STATE.prev_date)} → ${fdate(STATE.today)}, клиентов ${nf(nm)}` : "";
   $("migTbl").innerHTML = `<thead><tr><th>Месяц назад \ сейчас</th>${zs.map((z) => `<th class="c">${short[z]}</th>`).join("")}</tr></thead><tbody>` +
     zs.map((a) => `<tr><td>${zoneChip(a)}</td>${zs.map((b) => { const v = M[a][b]; const worseCell = ZORD[b] < ZORD[a] || (b === "grey" && a !== "grey");
-      return `<td class="cell ${a === b ? "diag" : ""}" ${v ? `data-tip="${esc(short[a] + " → " + short[b] + ": " + v + " клиентов")}"` : ""} style="${worseCell && v && a !== b ? "color:var(--bad);font-weight:600" : ""}">${v || "·"}</td>`; }).join("")}</tr>`).join("") + "</tbody>";
+      const title = short[a] + " → " + short[b] + ": " + (v || 0) + " клиентов";
+      return `<td class="cell ${a === b ? "diag" : ""}" ${v ? `data-tip="${esc(title)}"` : ""} style="${worseCell && v && a !== b ? "color:var(--bad);font-weight:600" : ""}">${v ? `<button type="button" class="cell-link" data-migration-from="${a}" data-migration-to="${b}" aria-label="${esc("Показать клиентов: " + title)}">${v}</button>` : "·"}</td>`; }).join("")}</tr>`).join("") + "</tbody>";
   // покрытие
   const sum = (arr) => arr.reduce((s, c) => s + c.exposure, 0);
   const cov = (c) => { const l = c.ltv; return l === null ? "n" : l < 0.8 ? "a" : l <= 1.0 ? "b" : "c"; };
@@ -484,10 +490,27 @@ const SORT_KEY = {
   move: (c) => c.delta ?? 0, exposure: (c) => c.exposure, dpd: (c) => c.dpd, ltv: (c) => c.ltv ?? -1,
 };
 const worsened = (c) => c.prev_zone && ZORD[c.zone] < ZORD[c.prev_zone];
+const needsAttention = (c) => c.zone === "red" || worsened(c) || c.stop_bankr;
+let ACTIVE_SELECTION = null; // {kind:"attention"}|{kind:"migration",from,to}
+const inActiveSelection = (c) => !ACTIVE_SELECTION || (ACTIVE_SELECTION.kind === "attention" ? needsAttention(c) : c.prev_zone === ACTIVE_SELECTION.from && c.zone === ACTIVE_SELECTION.to);
+const clearSelection = () => { ACTIVE_SELECTION = null; $("clearSelection").hidden = true; $("selectionMeta").textContent = ""; };
+function selectAttention() {
+  ACTIVE_SELECTION = { kind: "attention" };
+  $("selectionMeta").textContent = "Красная зона, ухудшение зоны или стоп-фактор.";
+  $("clearSelection").hidden = false;
+  renderList();
+}
+function selectMigration(from, to) {
+  ACTIVE_SELECTION = { kind: "migration", from, to };
+  $("selectionMeta").textContent = `Переход: ${ZN[from]} → ${ZN[to]}.`;
+  $("clearSelection").hidden = false;
+  renderList();
+  $("clientTbl").scrollIntoView({ behavior: "smooth", block: "start" });
+}
 function renderList() {
   const z = $("fZone").value, s = $("fSector").value, mv = $("fMove").value, q = $("fSearch").value.trim().toLowerCase();
   let L = STATE.clients.filter((c) => (!z || c.zone === z) && (!s || c.sector === s) && (!q || who(c).toLowerCase().includes(q) || (c.inn || "").includes(q)) &&
-    (!mv || worsened(c)));
+    (!mv || worsened(c)) && inActiveSelection(c));
   const k = SORT_KEY[LIST_SORT.key];
   L.sort((a, b) => (k ? ((k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0) * LIST_SORT.dir) : 0) || ZORD[a.zone] - ZORD[b.zone] || a.score - b.score);
   $("listMeta").textContent = `${nf(L.length)} из ${nf(STATE.clients.length)}`;
@@ -515,6 +538,9 @@ function restoreFilters() {
 }
 ["fZone", "fSector", "fMove"].forEach((id) => $(id).addEventListener("change", () => { saveFilters(); renderList(); }));
 $("fSearch").addEventListener("input", () => { saveFilters(); renderList(); });
+$("attentionBtn").addEventListener("click", selectAttention);
+$("clearSelection").addEventListener("click", () => { clearSelection(); renderList(); });
+$("migTbl").addEventListener("click", (e) => { const b = e.target.closest("button[data-migration-from]"); if (b) selectMigration(b.dataset.migrationFrom, b.dataset.migrationTo); });
 $("clientTbl").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-sort]");
   if (b) { LIST_SORT.dir = LIST_SORT.key === b.dataset.sort ? -LIST_SORT.dir : 1; LIST_SORT.key = b.dataset.sort; return renderList(); }

@@ -31,6 +31,7 @@ test("сборка «Мониторинга»: без встроенного п�
   for (const ph of ["/*FEATURES_JS*/", "__MODEL_JSON__", "__DATA_GZ__", "DEMO_GZ", "TalkEWS"]) assert.ok(!html.includes(ph), ph);
   assert.ok(!/window\.claude|cdnjs|xlsx\.full/.test(html));
   for (const u of ["/api/ews/model", "/api/ews/portfolio", "/api/ews/clients/", "/api/ews/upload", "/api/ews/template"]) assert.ok(html.includes(u), u);
+  for (const id of ["attentionBtn", "clearSelection", "data-migration-from", "needsAttention", "selectMigration"]) assert.ok(html.includes(id), id);
   assert.match(html, /Демонстрационные данные/);
   [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach((s) => new vm.Script(s[1]));
 });
