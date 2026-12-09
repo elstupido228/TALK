@@ -11,6 +11,7 @@ const { createGateway } = require("./extract/gateway");
 const { monitoringPage } = require("./monitoring/build");
 const { portfolioSummary } = require("./monitoring/summary");
 const { defaultEws } = require("./monitoring/ews");
+const { createRiskMaps } = require("./monitoring/risk-maps");
 const { createDeals } = require("./deals");
 const { createClients, norm } = require("./clients");
 const W = require("./views-work");
@@ -81,6 +82,8 @@ function createApp(db, opts = {}) {
   }
   const clients = createClients(db);
   const ews = opts.ews || defaultEws();
+  const riskMaps = createRiskMaps(db, ews.model);
+  ews.setExpertMap(() => riskMaps.active());
   const deals = opts.deals || createDeals(db, { portfolio: portfolioSummary(ews), clients });
   // «Мониторинг» показывает клиента наименованием и ИНН из справочника портала (связь — clients.client_code = ID)
   const byCode = db.prepare("SELECT name, inn FROM clients WHERE client_code = ?");
@@ -257,9 +260,21 @@ function createApp(db, opts = {}) {
     const p = url.pathname, q = url.searchParams, ds = q.get("dataset") || "demo";
     try {
       if (p === "/api/ews/model" && req.method === "GET") return H.sendJson(res, 200, { ...ews.modelInfo(), can_upload: can(user, "ews.upload") });
-      if (p === "/api/ews/portfolio" && req.method === "GET") return H.sendJson(res, 200, ews.portfolio(ds, q.get("date"), user));
+      if (p === "/api/ews/risk-map" && req.method === "GET") return H.sendJson(res, 200, { active: riskMaps.active(), versions: riskMaps.list() });
+      if (p === "/api/ews/risk-map" && req.method === "POST") {
+        if (!H.sameOrigin(req)) return H.sendJson(res, 403, { error: { code: "csrf", message: "Запрос отклонён." } });
+        let body; try { body = JSON.parse((await H.readBody(req, 64 * 1024)).toString("utf8") || "{}"); } catch { return H.sendJson(res, 400, { error: { code: "bad_request", message: "Нужен JSON." } }); }
+        return H.sendJson(res, 200, { active: riskMaps.save(body, user), versions: riskMaps.list() });
+      }
+      const rm = p.match(/^\/api\/ews\/risk-map\/(\d+)\/restore$/);
+      if (rm && req.method === "POST") {
+        if (!H.sameOrigin(req)) return H.sendJson(res, 403, { error: { code: "csrf", message: "Запрос отклонён." } });
+        return H.sendJson(res, 200, { active: riskMaps.restore(rm[1], user), versions: riskMaps.list() });
+      }
+      const mode = q.get("mode") === "expert" ? "expert" : "ai";
+      if (p === "/api/ews/portfolio" && req.method === "GET") return H.sendJson(res, 200, ews.portfolio(ds, q.get("date"), user, mode));
       const cm = p.match(/^\/api\/ews\/clients\/([^/]+)$/);
-      if (cm && req.method === "GET") return H.sendJson(res, 200, ews.client(ds, decodeURIComponent(cm[1]), { months: q.get("months"), date: q.get("date") }, user));
+      if (cm && req.method === "GET") return H.sendJson(res, 200, ews.client(ds, decodeURIComponent(cm[1]), { months: q.get("months"), date: q.get("date"), mode }, user));
       if (p === "/api/ews/template" && req.method === "GET") {
         if (q.get("format") === "json") return H.sendJson(res, 200, { sheets: ews.SHEETS, events: ews.modelInfo().events });
         const ex = q.get("example") === "1";

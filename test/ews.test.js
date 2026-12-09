@@ -86,6 +86,25 @@ test("портфель на прошлую дату, ошибки дат и кл
   assert.strictEqual((await fetch(base + "/api/ews/model")).status, 401);
 });
 
+test("экспертная карта версионируется и пересчитывает портфель отдельно от оценки ИИ", async () => {
+  const before = await json("/api/ews/risk-map", "talk");
+  assert.strictEqual(before.active.version, 1);
+  const ai = await json("/api/ews/portfolio?mode=ai", "talk");
+  const cfg = structuredClone(before.active.config);
+  cfg.factors.find((f) => f.name === "late_cnt_6m").weight = 0;
+  const save = await fetch(base + "/api/ews/risk-map", { method: "POST", headers: { cookie: cookies.talk, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...cfg, comment: "Не учитывать опоздания" }) });
+  assert.strictEqual(save.status, 200);
+  const changed = await save.json();
+  assert.strictEqual(changed.active.version, 2);
+  assert.strictEqual(changed.versions.length, 2);
+  const expert = await json("/api/ews/portfolio?mode=expert", "talk");
+  assert.deepStrictEqual([expert.mode, expert.map_version], ["expert", 2]);
+  assert.notDeepStrictEqual(expert.clients.map((c) => c.score), ai.clients.map((c) => c.score));
+  const aiAgain = await json("/api/ews/portfolio?mode=ai", "talk");
+  assert.deepStrictEqual(aiAgain.clients.map((c) => c.score), ai.clients.map((c) => c.score));
+  assert.strictEqual((await fetch(base + "/api/ews/risk-map", { method: "POST", headers: { cookie: cookies.talk, "content-type": "application/json" }, body: JSON.stringify(cfg) })).status, 403);
+});
+
 test("шаблон и пример выгрузки — файлы xlsx с Content-Disposition; загрузка примера даёт тот же портфель", async () => {
   const t = await get("/api/ews/template", "curator");
   assert.strictEqual(t.status, 200);

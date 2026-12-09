@@ -41,6 +41,7 @@ function createEws(opts = {}) {
   const uploadMax = Math.max(1, Number(env.EWS_UPLOADS_MAX) || 2);
   const model = JSON.parse(fs.readFileSync(modelFile, "utf8"));
   let lookup = opts.lookup || (() => null); // ID → {name, inn} из справочника клиентов портала
+  let expertMap = opts.expertMap || (() => null);
   const sets = new Map(); // id -> {idx, assets, label, name, owner, expires, cache}
   let xlsx = null;
   const X = () => (xlsx ??= require(XLSX_LIB));
@@ -89,9 +90,21 @@ function createEws(opts = {}) {
     };
   }
 
+  function scoringModel(mode) {
+    if (mode !== "expert") return { model, mode: "ai", map: null };
+    const map = expertMap();
+    if (!map) return { model, mode: "ai", map: null };
+    const settings = new Map(map.config.factors.map((f) => [f.name, f]));
+    const vars = model.vars.filter((v) => settings.get(v.name)?.enabled).map((v) => {
+      const weight = settings.get(v.name).weight;
+      return { ...v, points: v.points.map((p) => Math.round(p * weight * 100) / 100), missing: Math.round(v.missing * weight * 100) / 100 };
+    });
+    return { model: { ...model, vars, zones: map.config.zones }, mode: "expert", map };
+  }
+
   // ---------- портфель на дату ----------
-  function zoneOf(f) {
-    const s = F.score(model, f);
+  function zoneOf(f, scoreModel) {
+    const s = F.score(scoreModel, f);
     return { ...s, zone: f.status === "оценивается" ? s.zone : "grey" };
   }
   function monthEnd(ds, date) {
@@ -104,16 +117,16 @@ function createEws(opts = {}) {
     if (i < 0) throw err(400, "bad_request", `Дата раньше начала данных (${F.diso(ends[0])}).`);
     return i;
   }
-  function portfolio(ds, date) {
+  function portfolio(ds, date, mode = "ai") {
     const ei = monthEnd(ds, date);
-    const key = String(ei);
+    const scoring = scoringModel(mode), key = `${ei}:${scoring.mode}:${scoring.map?.version || 0}`;
     if (ds.cache.has(key)) return ds.cache.get(key);
     const ends = ds.idx.ends.slice(Math.max(0, ei - HISTORY), ei + 1).map(F.diso);
     const asOf = ends[ends.length - 1], prevDate = ends.length > 1 ? ends[ends.length - 2] : null;
     const by = new Map(), months = {};
     for (const r of F.snapshots(ds.idx, { from: ends[0], to: asOf })) {
       if (!by.has(r.client)) by.set(r.client, new Map());
-      const z = zoneOf(r);
+      const z = zoneOf(r, scoring.model);
       by.get(r.client).set(r.date, { r, ...z });
       const mc = (months[r.date] ??= { red: 0, yellow: 0, green: 0, grey: 0 });
       mc[z.zone]++;
@@ -128,7 +141,7 @@ function createEws(opts = {}) {
         client: cid, sector: cl.sector || "", region: cl.region || "", zone: now.zone, score: now.score,
         prev_zone: prev ? prev.zone : null, delta: prev && now.zone !== "grey" ? Math.round((now.score - prev.score) * 100) / 100 : null,
         exposure: f.exposure, dpd: f.dpd_now, ltv: f.ltv, status: f.status, stop_bankr: !!f.stop_bankr,
-        reasons: now.zone === "grey" ? [] : F.reasons(model, now.parts, 3).map(({ name, label, lost }) => ({ name, label, lost: Math.round(lost * 100) / 100 })),
+        reasons: now.zone === "grey" ? [] : F.reasons(scoring.model, now.parts, 3).map(({ name, label, lost }) => ({ name, label, lost: Math.round(lost * 100) / 100 })),
       });
     }
     const ZORD = { red: 0, yellow: 1, green: 2, grey: 3 };
@@ -142,7 +155,7 @@ function createEws(opts = {}) {
     const migration = Object.fromEntries(order.map((a) => [a, Object.fromEntries(order.map((b) => [b, 0]))]));
     for (const c of clients) if (c.prev_zone) migration[c.prev_zone][c.zone]++;
     const out = {
-      dataset: ds.id, label: ds.label, date: asOf, prev_date: prevDate, model_version: model.version,
+      dataset: ds.id, label: ds.label, date: asOf, prev_date: prevDate, model_version: scoring.mode === "expert" ? `Методическая карта ${scoring.map.version}` : model.version, mode: scoring.mode, map_version: scoring.map?.version || null,
       demo: ds.label === "demo", disclaimer: ds.label === "demo" ? DISCLAIMER : "Баллы по балльной карте, обученной на условных данных.",
       total: { clients: clients.length, exposure: clients.reduce((s, c) => s + c.exposure, 0) }, zones, migration,
       worsened: clients.filter((c) => c.prev_zone && ZORD[c.zone] < ZORD[c.prev_zone] && c.zone !== "grey").length,
@@ -161,7 +174,8 @@ function createEws(opts = {}) {
     const s = v.splits, fmt = (x) => String(Math.round(x * 1000) / 1000).replace(".", ",");
     return bin === 0 ? `< ${fmt(s[0])}` : bin === s.length ? `≥ ${fmt(s[s.length - 1])}` : `${fmt(s[bin - 1])} – ${fmt(s[bin])}`;
   }
-  function client(ds, code, { months = HISTORY, date } = {}) {
+  function client(ds, code, { months = HISTORY, date, mode = "ai" } = {}) {
+    const scoring = scoringModel(mode);
     const cl = ds.idx.clients.get(code);
     if (!cl) throw err(404, "not_found", `Клиента ${code} нет в наборе данных.`);
     const n = Math.min(60, Math.max(3, Number(months) || HISTORY));
@@ -180,27 +194,27 @@ function createEws(opts = {}) {
       const f = t >= cl.since_d ? F.features(ds.idx, cl, t) : null;
       if (!f) { history.push({ date: d, score: null, zone: null, status: "нет договоров", dpd: F.clientDpd(cl, t) }); continue; }
       const status = defIdx !== null && i > defIdx ? "дефолт" : f.dpd_now >= 30 ? "просрочка 30+" : "оценивается";
-      const s = F.score(model, f);
+      const s = F.score(scoring.model, f);
       const p = { date: d, score: s.score, zone: status === "оценивается" ? s.zone : "grey", status, dpd: f.dpd_now };
       history.push(p);
       last = { ...p, f, parts: s.parts };
     }
-    const cur = portfolio(ds, date).clients.find((c) => c.client === code) || null;
+    const cur = portfolio(ds, date, scoring.mode).clients.find((c) => c.client === code) || null;
     // клиент в портфеле на дату — шапка и вклад факторов на дату оценки (история могла закончиться у дефолта)
     if (cur) {
-      const fNow = F.features(ds.idx, cl, ends[asI]), s = F.score(model, fNow);
+      const fNow = F.features(ds.idx, cl, ends[asI]), s = F.score(scoring.model, fNow);
       last = { date: F.diso(ends[asI]), score: s.score, zone: cur.zone, f: fNow, parts: s.parts };
     }
     const f = last ? last.f : null;
     const asOf = cur ? F.diso(ends[asI]) : last ? last.date : null;
-    const contributions = f ? model.vars.map((v) => {
+    const contributions = f ? scoring.model.vars.map((v) => {
       const p = last.parts[v.name], best = Math.max(...v.points, v.missing);
       return { name: v.name, label: v.label, group: v.group, value: f[v.name] ?? null, bin: p.bin, bin_label: binLabel(v, p.bin), points: p.points, best, lost: Math.round((best - p.points) * 100) / 100 };
     }).sort((a, b) => b.lost - a.lost) : [];
     const tNow = asOf ? F.dnum(asOf) : ds.idx.today;
     const t12 = F.addMonths(tNow, -12);
     const inScore = { fssp_12m: F.EV.fssp, tax_12m: F.EV.tax, suits_12m: F.EV.suit, ceo_12m: F.EV.ceo };
-    const scored = new Set(model.vars.map((v) => inScore[v.name]).filter(Boolean));
+    const scored = new Set(scoring.model.vars.map((v) => inScore[v.name]).filter(Boolean));
     const events = cl.events.filter((e) => e.d > t12 && e.d <= tNow).reverse()
       .map((e) => ({ date: e.date, type: e.type, amount: e.amount ?? null, role: e.type === F.EV.bankr ? "стоп-фактор" : scored.has(e.type) ? "в балле" : "сигнал" }));
     const contracts = cl.contracts.map((o) => {
@@ -328,9 +342,10 @@ function createEws(opts = {}) {
 
   return {
     model, modelInfo, SHEETS: SHEETS.map(({ name, key, src, cols }) => ({ name, key, src, cols: cols.map(([title, field, type, note]) => ({ title, field, type, note })) })),
-    portfolio: (id, date, user) => { const ds = dataset(id, user); return named(ds, portfolio(ds, date)); },
+    portfolio: (id, date, user, mode) => { const ds = dataset(id, user); return named(ds, portfolio(ds, date, mode)); },
     client: (id, code, o, user) => client(dataset(id, user), code, o),
     setLookup: (fn) => { lookup = fn; },
+    setExpertMap: (fn) => { expertMap = fn; },
     upload, parseUpload, template, workbook, withDemoParties, dataset,
   };
 }

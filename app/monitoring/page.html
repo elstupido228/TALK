@@ -165,6 +165,7 @@ details.explain .body p{color:var(--ink)}
       <h1>Раннее предупреждение о просрочке</h1>
       <p class="muted small">Балльная карта оценивает, насколько вероятен выход клиента в просрочку 60+ дней или расторжение договора в ближайшие 12 месяцев, и показывает, какие факторы снижают балл.</p>
       <div class="srcline"><span class="chip warn" id="srcChip">Демонстрационные данные</span><span class="muted small" id="srcMeta"></span><span class="chip" id="keyRate" hidden></span></div>
+      <div class="seg" role="group" aria-label="Режим оценки"><button type="button" id="modeExpert">Методическая карта ТАЛК</button><button type="button" id="modeAi">Оценка ИИ</button></div>
     </div>
     <div class="seg" role="tablist" aria-label="Разделы">
       <button role="tab" data-tab="portfolio" aria-pressed="true">Портфель и зоны</button>
@@ -267,6 +268,13 @@ details.explain .body p{color:var(--ink)}
   <!-- ===================== МОДЕЛЬ ===================== -->
   <section class="tabpane" id="tab-model" hidden>
     <div class="panel">
+      <div class="panel-head"><h2>Методическая карта ТАЛК</h2><span class="muted small" id="mapMeta"></span></div>
+      <p class="lead">Факторы, веса и пороги задаёт эксперт. Каждое сохранение создаёт новую версию карты; режим «Оценка ИИ» не меняется.</p>
+      <div class="tscroll"><table id="mapFactors"></table></div>
+      <div class="filters"><label class="f">Красная зона, балл и ниже<input class="num" id="mapRed" type="number" step="0.01"></label><label class="f">Жёлтая зона, балл и ниже<input class="num" id="mapYellow" type="number" step="0.01"></label><label class="f" style="min-width:260px">Комментарий версии<input id="mapComment" maxlength="500"></label><button type="button" class="btn primary sm" id="mapSave">Сохранить новую версию</button></div>
+      <div class="small muted" id="mapVersions"></div>
+    </div>
+    <div class="panel">
       <div class="panel-head"><h2>Как получена балльная карта</h2><span class="chip warn" id="modelDataChip"></span></div>
       <div class="steps" id="steps"></div>
       <details class="explain" open><summary>Как читать</summary><div class="body">
@@ -364,7 +372,7 @@ details.explain .body p{color:var(--ink)}
 
 <script>
 // Данные и расчёт — на сервере: /api/ews/* (features.js + model.json). Страница только показывает.
-let MODEL = null; // GET /api/ews/model
+let MODEL = null, RISK_MAP = null, MODE = "expert"; // GET /api/ews/model и /risk-map
 const api = async (url, opt) => {
   const r = await fetch(url, opt);
   const j = await r.json().catch(() => null);
@@ -436,7 +444,7 @@ document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click
 let STATE = null;
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== "")).toString();
 async function loadPortfolio(dataset, label, fname, date) {
-  const port = await api("/api/ews/portfolio?" + qs({ dataset, date }));
+  const port = await api("/api/ews/portfolio?" + qs({ dataset, date, mode: MODE }));
   STATE = { ...port, dataset, label, fname };
   STATE.ends = [port.months.length ? addMonthIso(port.months[0].date, -1) : port.date, ...port.months.map((m) => m.date)];
   STATE.monthCounts = Object.fromEntries(port.months.map((m) => [m.date, m]));
@@ -642,7 +650,7 @@ async function renderCard(cid) {
   if (!$("tab-card").hidden) history.replaceState(null, "", "#card=" + encodeURIComponent(cid));
   let D = STATE.cards.get(cid);
   if (!D) {
-    try { D = await api(`/api/ews/clients/${encodeURIComponent(cid)}?` + qs({ dataset: STATE.dataset, date: STATE.today, months: 24 })); }
+    try { D = await api(`/api/ews/clients/${encodeURIComponent(cid)}?` + qs({ dataset: STATE.dataset, date: STATE.today, months: 24, mode: MODE })); }
     catch (e) { if (CARD_CLIENT === cid) $("cardHead").innerHTML = `<div class="who grey"><h2>Клиент не найден</h2><p class="status err">${esc(e.message)}</p></div>`; return; }
     STATE.cards.set(cid, D);
   }
@@ -681,6 +689,31 @@ async function renderCard(cid) {
         <td class="r num">${o.status === "исполнен" ? "0,0" : mln(o.outstanding)}</td><td class="r num" style="${o.dpd >= 30 ? "color:var(--bad);font-weight:600" : ""}">${nf(o.dpd)}</td><td class="r num">${o.ltv === null ? "—" : nf(o.ltv, 2)}</td>
         <td>${o.guarantee ? "да" : "нет"}</td><td><span class="chip ${o.status === "расторгнут" ? "bad" : o.status === "действует" ? "acc" : ""}">${o.status}</span></td></tr>`).join("") + "</tbody>";
 }
+
+// ---------- методическая карта ----------
+function renderRiskMap() {
+  const m = RISK_MAP.active, c = m.config;
+  $("mapMeta").textContent = `версия ${m.version} · ${m.author} · ${fdate(m.created_at.slice(0, 10))}`;
+  $("mapRed").value = c.zones.red; $("mapYellow").value = c.zones.yellow;
+  $("mapFactors").innerHTML = `<thead><tr><th>Фактор</th><th>Группа</th><th>Включён</th><th class="r">Вес</th></tr></thead><tbody>` + c.factors.map((f) => `<tr data-factor="${esc(f.name)}"><td>${esc(f.label)}</td><td class="small muted">${esc(f.group)}</td><td><input type="checkbox" ${f.enabled ? "checked" : ""} aria-label="Включить фактор ${esc(f.label)}"></td><td class="r"><input class="num" type="number" min="0" max="5" step="0.1" value="${esc(f.weight)}" aria-label="Вес фактора ${esc(f.label)}"></td></tr>`).join("") + "</tbody>";
+  $("mapVersions").innerHTML = RISK_MAP.versions.map((v) => `<span style="display:inline-flex;gap:6px;align-items:center;margin:6px 12px 0 0">Версия ${v.version}${v.active ? " (активна)" : ""}${v.comment ? ` — ${esc(v.comment)}` : ""}${v.active ? "" : `<button type="button" class="btn ghost sm" data-restore-map="${v.id}">Вернуть</button>`}</span>`).join("");
+}
+async function saveRiskMap() {
+  const factors = [...$("mapFactors").querySelectorAll("tbody tr")].map((tr) => ({ name: tr.dataset.factor, enabled: tr.querySelector('[type="checkbox"]').checked, weight: Number(tr.querySelector('[type="number"]').value) }));
+  try {
+    RISK_MAP = await api("/api/ews/risk-map", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ factors, zones: { red: Number($("mapRed").value), yellow: Number($("mapYellow").value) }, comment: $("mapComment").value }) });
+    $("mapComment").value = ""; renderRiskMap(); await useData(STATE.dataset, STATE.label, STATE.fname, STATE.today);
+  } catch (e) { $("mapMeta").textContent = "Не удалось сохранить: " + e.message; }
+}
+$("mapSave").addEventListener("click", saveRiskMap);
+$("mapVersions").addEventListener("click", async (e) => { const b = e.target.closest("button[data-restore-map]"); if (!b) return; try { RISK_MAP = await api(`/api/ews/risk-map/${b.dataset.restoreMap}/restore`, { method: "POST" }); renderRiskMap(); await useData(STATE.dataset, STATE.label, STATE.fname, STATE.today); } catch (x) { $("mapMeta").textContent = "Не удалось вернуть версию: " + x.message; } });
+async function setMode(mode) {
+  MODE = mode;
+  $("modeExpert").setAttribute("aria-pressed", String(mode === "expert")); $("modeAi").setAttribute("aria-pressed", String(mode === "ai"));
+  await useData(STATE.dataset, STATE.label, STATE.fname, STATE.today);
+}
+$("modeExpert").addEventListener("click", () => setMode("expert"));
+$("modeAi").addEventListener("click", () => setMode("ai"));
 
 // ---------- модель ----------
 function renderModel() {
@@ -812,13 +845,16 @@ function applyHash() {
 }
 (async function boot() {
   try {
-    const [model, tpl] = await Promise.all([api("/api/ews/model"), api("/api/ews/template?format=json")]);
+    const [model, tpl, riskMap] = await Promise.all([api("/api/ews/model"), api("/api/ews/template?format=json"), api("/api/ews/risk-map")]);
     MODEL = model;
+    RISK_MAP = riskMap;
     renderModel();
+    renderRiskMap();
     renderTemplate(tpl.sheets);
     // загрузка выгрузки — только администратор, команда проекта и ТАЛК; остальным — шаблон и пояснение
     if (!MODEL.can_upload) { $("drop").innerHTML = `<strong>Загрузка выгрузки недоступна для вашей роли</strong><span class="muted small">Рассчитать портфель по своей выгрузке могут администратор, команда проекта и ТАЛК. Шаблон можно скачать выше.</span>`; }
     await useData("demo", "demo");
+    $("modeExpert").setAttribute("aria-pressed", "true");
     restoreFilters();
     // пришли из карточки сделки (/monitoring?deal=…) — ссылка обратно
     const fromDeal = new URLSearchParams(location.search).get("deal");
