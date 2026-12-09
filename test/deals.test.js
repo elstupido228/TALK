@@ -29,10 +29,10 @@ after(() => (server.close(), db.close(), require("node:fs").rmSync(filesDir, { r
 const get = async (p, cookie) => { const r = await fetch(base + p, { headers: { cookie }, redirect: "manual" }); return [r.status, await r.text(), r]; };
 const post = (p, cookie, body, type = "form") => fetch(base + p, { method: "POST", redirect: "manual", headers: { cookie, origin: base, "content-type": type === "json" ? "application/json" : "application/x-www-form-urlencoded" }, body: type === "json" ? JSON.stringify(body) : new URLSearchParams(body) });
 
-test("демо-наполнение: 14 условных сделок во всех семи колонках, клиенты не повторяются", async () => {
+test("демо-наполнение: 14 условных сделок, восемь этапов маршрута и клиенты не повторяются", async () => {
   const [st, html] = await get("/deals", team);
   assert.strictEqual(st, 200);
-  assert.strictEqual((html.match(/<section class="kcol /g) || []).length, 7);
+  assert.strictEqual((html.match(/<section class="kcol /g) || []).length, 8);
   assert.strictEqual((html.match(/class="kcard demo"/g) || []).length, 14);
   for (const id of ["application", "assessment", "decision", "contract", "monitoring", "overdue_30", "overdue_30plus"]) {
     const col = html.split(`id="${id}" data-stage="${id}"`)[1].split("</section>")[0];
@@ -73,17 +73,19 @@ test("смена стадии: перетаскивание (API) и форма;
   assert.strictEqual(r.status, 200);
   assert.strictEqual((await r.json()).deal.stage, "assessment");
   assert.strictEqual((await post(`/api/deals/${id}/stage`, team, { stage: "nope" }, "json")).status, 400);
+  r = await post(`/deals/${id}/stage`, team, { stage: "approval" });
+  assert.strictEqual(r.status, 303);
   r = await post(`/deals/${id}/stage`, team, { stage: "decision" });
   assert.strictEqual(r.status, 303);
   r = await post(`/deals/${id}/stage`, team, { stage: "__any", stage_any: "monitoring" });
   const html = (await get(`/deals/${id}`, team))[1];
-  assert.match(html, /<li class="now"><span>5<\/span>Мониторинг<\/li>/);
-  for (const t of ["«Заявка» → «Оценка клиента»", "«Оценка клиента» → «Решение»", "«Решение» → «Мониторинг»"]) assert.ok(html.includes(t), t);
+  assert.match(html, /<li class="now"><span>6<\/span>Мониторинг<\/li>/);
+  for (const t of ["«Заявка» → «Оценка клиента»", "«Оценка клиента» → «Согласование служб»", "«Согласование служб» → «Решение»", "«Решение» → «Мониторинг»"]) assert.ok(html.includes(t), t);
   // свободный выбор стадии: без текущей, обязателен выбор, с подтверждением
   assert.match(html, /<select name="stage_any" required><option value="">— другая стадия —<\/option><option value="application">/);
   assert.doesNotMatch(html, /<option value="monitoring">/);
   assert.match(html, /value="__any" data-confirm="Перевести сделку «[^"]+» со стадии «Мониторинг» на «\{select\}»\?/);
-  assert.match((await get("/deals", team))[1], /const FORWARD = \["application","assessment","decision","contract","monitoring"\]/);
+  assert.match((await get("/deals", team))[1], /const FORWARD = \["application","assessment","approval","decision","contract","monitoring"\]/);
   // после выдачи главной кнопки «дальше» нет: просрочка — отдельное действие с подтверждением
   assert.doesNotMatch(html, /Перевести на стадию/);
   assert.match(html, /value="overdue_30" data-confirm="Отметить просрочку до 30 дней: сделка «[^"]+» перейдёт на стадию «Просрочка до 30 дней»/);
@@ -113,11 +115,12 @@ test("карточка сделки: блок клиента (DaData, отчёт
 
 test("правка сделки: поля и история; ИНН указан позже — клиент проверяется заново", async () => {
   const loc = (await post("/deals", team, { asset: "Оборудование", amount: "25,5" })).headers.get("location");
-  let r = await post(`${loc}/edit`, team, { inn: "", asset: "Спецтехника", amount: "30", term: "36", comment: "Звонок клиенту в пятницу" });
+  let r = await post(`${loc}/edit`, team, { inn: "", asset: "Спецтехника", amount: "30", term: "36", asset_cost: "24,5", delivery_due: "2027-03-15", advance_pct: "20", works_scope: "ПНР", funding_rate_pct: "17,5", margin_pct: "3,2", guarantor: "ООО «Поручитель»", guarantor_inn: "7707083893", approval_status: "На согласовании", comment: "Звонок клиенту в пятницу" });
   assert.strictEqual(r.status, 303);
   let html = (await get(loc, team))[1];
-  assert.match(html, /Изменено: предмет Оборудование → Спецтехника; сумма, млн 25,5 → 30; срок, мес\. — → 36; примечание — → «Звонок клиенту в пятницу»/);
+  assert.match(html, /Изменено: предмет Оборудование → Спецтехника; расчётная сумма договора, млн 25,5 → 30; срок лизинга, мес\. — → 36; стоимость предмета, млн — → 24,5; срок поставки — → 2027-03-15; аванс, % — → 20; ПНР \/ СМР — → ПНР; ставка фондирования, % — → 17,5; маржа, % — → 3,2; поручитель — → ООО «Поручитель»; ИНН поручителя — → 7707083893; статус согласования — → На согласовании; примечание — → «Звонок клиенту в пятницу»/);
   assert.match(html, /36 мес\./);
+  for (const value of ["Стоимость предмета<\/dt><dd>24,5 млн руб\.", "Срок поставки<\/dt><dd>2027-03-15", "Аванс<\/dt><dd>20 %", "ПНР \/ СМР<\/dt><dd>ПНР", "Предварительная ставка фондирования<\/dt><dd>17,5 %", "Маржа<\/dt><dd>3,2 %", "Поручитель<\/dt><dd>ООО «Поручитель»", "Статус согласования<\/dt><dd>На согласовании"]) assert.match(html, new RegExp(value));
   assert.match(html, /<\/ol>\n<p class="comment" title="Звонок клиенту в пятницу"><span class="muted small">Примечание:<\/span> Звонок клиенту в пятницу<\/p>/, "примечание — под рядом стадий");
   r = await post(`${loc}/edit`, team, { inn: "0000000001", asset: "Спецтехника", amount: "30", term: "36", comment: "Звонок клиенту в пятницу" });
   html = (await get(loc, team))[1];
@@ -258,7 +261,7 @@ test("правка поверх чужой: не перезаписываетс�
   assert.strictEqual(r.status, 409);
   const html = await r.text();
   assert.match(html, /Пока вы редактировали, сделку изменил/);
-  assert.match(html, /<li>сумма: сейчас в сделке 20 млн, у вас 15 млн<\/li>/);
+  assert.match(html, /<li>расчётная сумма договора: сейчас в сделке 20 млн, у вас 15 млн<\/li>/);
   assert.match(html, /<li>примечание: сейчас в сделке «первая вкладка», у вас —<\/li>/);
   assert.match((await get(loc, team))[1], /20 млн руб\./, "значение первой вкладки на месте");
   // в форме конфликта orig — текущие значения: повторная отправка сохраняет

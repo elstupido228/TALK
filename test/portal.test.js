@@ -68,7 +68,7 @@ test("дашборд: показатели, сделки по стадиям, п
   for (const [label, href] of [["В работе до выдачи", "/deals/list?set=pipe"], ["Заключено за месяц", "/deals/list?set=contract"], ["Дольше 14 дней на стадии", "/deals/list?set=stuck&sort=days"], ["Просроченные задачи", "/tasks?all=1"], ["В мониторинге", "/deals/list?stage=monitoring"], ["В просрочке", "/deals/list?set=overdue"]])
     assert.ok(html.includes(`<a class="tile" href="${href.replace(/&/g, "&amp;")}"><span>${label}</span>`) || html.includes(`<a class="tile" href="${href}"><span>${label}</span>`), label);
   assert.match(html, /переход на «Договор» с 1 по \d+ [а-я]+/);
-  assert.strictEqual((html.match(/<li><a href="\/deals\/list\?stage=/g) || []).length, 7, "воронка по семи стадиям");
+  assert.strictEqual((html.match(/<li><a href="\/deals\/list\?stage=/g) || []).length, 8, "воронка по восьми стадиям");
   assert.match(html, /<h2>Портфель мониторинга на [\d.]+<\/h2>/);
   assert.doesNotMatch(html, /клиентов портфеля в красной зоне/, "портфель — не в плитках сделок");
   assert.ok(!html.includes('action="/deals"'), "куратору форма запуска сделки не показывается");
@@ -80,10 +80,10 @@ test("дашборд: показатели, сделки по стадиям, п
   assert.ok(!html.includes(">Пользователи<"), "куратору пункт «Пользователи» не показывается");
 });
 
-test("схема процесса: семь стадий, рабочие — заявка, оценка клиента и мониторинг", async () => {
+test("схема процесса: восемь стадий, рабочие — заявка, оценка клиента и мониторинг", async () => {
   const cookie = sid(await login("curator@example.test", PASS, "10.0.0.2"));
   const html = await (await req("/process", { cookie })).text();
-  assert.strictEqual((html.match(/<li class="stage /g) || []).length, 7);
+  assert.strictEqual((html.match(/<li class="stage /g) || []).length, 8);
   assert.deepStrictEqual([...html.matchAll(/<li class="stage working" id="(\w+)"/g)].map((m) => m[1]), ["application", "assessment", "monitoring"]);
 });
 

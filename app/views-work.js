@@ -11,7 +11,7 @@ const { today, status: taskStatus } = require("./tasks");
 
 const STATUS = { working: "работает", target: "в разработке", backlog: "в разработке" };
 const ASSETS = ["Грузовой транспорт", "Легковой транспорт", "Спецтехника", "Оборудование", "Другое"];
-const PIPE = ["application", "assessment", "decision", "contract"]; // до выдачи
+const PIPE = ["application", "assessment", "approval", "decision", "contract"]; // до выдачи
 const OVERDUE = ["overdue_30", "overdue_30plus"];
 const FORWARD = [...PIPE, "monitoring"]; // обычный ход сделки; просрочка — не «следующий шаг», а событие
 const REFUSAL_REASONS = ["Стоп-фактор: класс 3 на всех четырёх датах", "Клиент не прошёл проверку", "Клиент отказался", "Не устроили условия", "Другое"];
@@ -276,11 +276,28 @@ ${acts ? `<p class="actions">${acts}</p>` : ""}
 
 // form: {values, errors, conflict: {fields: [{label, key, theirs, mine}], by, at}} — после неудачной отправки.
 // orig — значения сделки на момент показа формы: по ним сервер узнаёт чужую правку (см. server.js).
+function dealParameters(d) {
+  const value = (x, suffix = "") => x === null || x === undefined || x === "" ? "—" : `${esc(String(x))}${suffix}`;
+  const mlnValue = (x) => x === null || x === undefined || x === "" ? "—" : `${numInput(x)} млн руб.`;
+  const pctValue = (x) => x === null || x === undefined || x === "" ? "—" : `${numInput(x)} %`;
+  const fields = [
+    ["Предмет лизинга", value(d.asset)], ["Стоимость предмета", mlnValue(d.asset_cost_mln)],
+    ["Расчётная сумма договора", mlnValue(d.amount_mln)], ["Срок поставки", value(d.delivery_due)],
+    ["Срок лизинга", value(d.term_months, " мес.")], ["Аванс", pctValue(d.advance_pct)],
+    ["ПНР / СМР", value(d.works_scope)], ["Предварительная ставка фондирования", pctValue(d.funding_rate_pct)],
+    ["Маржа", pctValue(d.margin_pct)], ["Поручитель", value(d.guarantor)],
+    ["ИНН поручителя", value(d.guarantor_inn)], ["Статус согласования", value(d.approval_status)],
+  ];
+  const flags = [d.cls === 1 && "класс 1", d.cls === 3 && "класс 3", d.stop_factor && "стоп-фактор"].filter(Boolean);
+  return `<section class="panel"><h2>Параметры сделки</h2><dl class="kv">${fields.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+  <p class="muted small">${flags.length ? `Требуется экспертная проверка: ${flags.join(", ")}.` : "По классу и стоп-факторам экспертная проверка не требуется."} Порог крупной сделки задаётся ТАЛК.</p></section>`;
+}
+
 function editForm(d, form = {}) {
-  const v = form.values || { inn: d.inn, asset: d.asset, amount: numInput(d.amount_mln), term: d.term_months, comment: d.comment };
+  const v = form.values || { inn: d.inn, asset: d.asset, amount: numInput(d.amount_mln), term: d.term_months, comment: d.comment, asset_cost: numInput(d.asset_cost_mln), delivery_due: d.delivery_due, advance_pct: numInput(d.advance_pct), works_scope: d.works_scope, funding_rate_pct: numInput(d.funding_rate_pct), margin_pct: numInput(d.margin_pct), guarantor: d.guarantor, guarantor_inn: d.guarantor_inn, approval_status: d.approval_status };
   const E = fieldErr(form.errors), c = form.conflict;
   const show = (k, x) => (x === null || x === undefined || x === "" ? "—" : k === "amount_mln" ? mln(x) : k === "term_months" ? `${x} мес.` : k === "comment" ? `«${esc(String(x).slice(0, 80))}»` : esc(x));
-  const orig = { inn: d.inn, asset: d.asset, amount_mln: d.amount_mln, term_months: d.term_months, comment: d.comment };
+  const orig = { inn: d.inn, asset: d.asset, amount_mln: d.amount_mln, term_months: d.term_months, comment: d.comment, asset_cost_mln: d.asset_cost_mln, delivery_due: d.delivery_due, advance_pct: d.advance_pct, works_scope: d.works_scope, funding_rate_pct: d.funding_rate_pct, margin_pct: d.margin_pct, guarantor: d.guarantor, guarantor_inn: d.guarantor_inn, approval_status: d.approval_status };
   return `<details class="panel edit"${form.errors || c ? " open" : ""}><summary><h2>Данные сделки</h2><span class="muted small">изменить</span></summary>
 ${c ? `<div class="notice" role="alert"><p>Пока вы редактировали, сделку изменил ${esc(c.by)}${c.at ? ` (${new Date(c.at).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" })})` : ""}. Ваши значения не сохранены:</p><ul>${c.fields.map((f) => `<li>${esc(f.label)}: сейчас в сделке ${show(f.key, f.theirs)}, у вас ${show(f.key, f.mine)}</li>`).join("")}</ul><p>Проверьте форму и нажмите «Сохранить» ещё раз — сохранятся значения из формы.</p></div>` : ""}
 <form method="post" action="/deals/${d.id}/edit" class="eform" data-draft>
@@ -290,6 +307,15 @@ ${c ? `<div class="notice" role="alert"><p>Пока вы редактирова�
   <label>Предмет лизинга<select name="asset"><option value="">не указан</option>${ASSETS.map((a) => `<option${a === v.asset ? " selected" : ""}>${a}</option>`).join("")}</select></label>
   <label for="ed-amount">Сумма, млн руб.<input id="ed-amount" name="amount" inputmode="decimal" value="${esc(v.amount ?? "")}"${E.bad("amount", "ed-amount")}>${E.msg("amount", "ed-amount")}</label>
   <label for="ed-term">Срок, мес.<input id="ed-term" name="term" inputmode="numeric" value="${esc(v.term ?? "")}"${E.bad("term", "ed-term")}>${E.msg("term", "ed-term")}</label>
+  <label for="ed-asset-cost">Стоимость предмета, млн руб.<input id="ed-asset-cost" name="asset_cost" inputmode="decimal" value="${esc(v.asset_cost ?? "")}"${E.bad("asset_cost", "ed-asset-cost")}>${E.msg("asset_cost", "ed-asset-cost")}</label>
+  <label for="ed-delivery">Срок поставки<input id="ed-delivery" name="delivery_due" type="date" value="${esc(v.delivery_due ?? "")}"${E.bad("delivery_due", "ed-delivery")}>${E.msg("delivery_due", "ed-delivery")}</label>
+  <label for="ed-advance">Аванс, %<input id="ed-advance" name="advance_pct" inputmode="decimal" value="${esc(v.advance_pct ?? "")}"${E.bad("advance_pct", "ed-advance")}>${E.msg("advance_pct", "ed-advance")}</label>
+  <label for="ed-works">ПНР / СМР<input id="ed-works" name="works_scope" maxlength="120" value="${esc(v.works_scope ?? "")}"></label>
+  <label for="ed-funding">Предварительная ставка фондирования, %<input id="ed-funding" name="funding_rate_pct" inputmode="decimal" value="${esc(v.funding_rate_pct ?? "")}"${E.bad("funding_rate_pct", "ed-funding")}>${E.msg("funding_rate_pct", "ed-funding")}</label>
+  <label for="ed-margin">Маржа, %<input id="ed-margin" name="margin_pct" inputmode="decimal" value="${esc(v.margin_pct ?? "")}"${E.bad("margin_pct", "ed-margin")}>${E.msg("margin_pct", "ed-margin")}</label>
+  <label for="ed-guarantor">Поручитель<input id="ed-guarantor" name="guarantor" maxlength="200" value="${esc(v.guarantor ?? "")}"></label>
+  <label for="ed-guarantor-inn">ИНН поручителя<input id="ed-guarantor-inn" name="guarantor_inn" inputmode="numeric" value="${esc(v.guarantor_inn ?? "")}"${E.bad("guarantor_inn", "ed-guarantor-inn")}>${E.msg("guarantor_inn", "ed-guarantor-inn")}</label>
+  <label for="ed-approval">Статус согласования<select id="ed-approval" name="approval_status"><option value="">не указан</option>${["На согласовании", "Рассмотрено", "Одобрено", "Отклонено", "Передано на мониторинг"].map((s) => `<option${s === v.approval_status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
   <label class="wide">Примечание к сделке (видно под заголовком; звонки и договорённости — в ленте)<textarea name="comment" rows="2" maxlength="500">${esc(v.comment ?? "")}</textarea></label>
   <p class="muted small wide">При смене ИНН клиент будет проверен заново. Все изменения попадают в историю.</p>
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
@@ -366,6 +392,7 @@ ${d.outcome ? `<p class="refused-note" role="status"><b>Отказ</b> · ${esc(
 ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted small">Примечание:</span> ${esc(d.comment)}</p>` : ""}
 <div class="deal-grid">
 <div class="deal-main">
+  ${dealParameters(d)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
     ${d.cls ? `<p>Класс кредитоспособности: ${clsBadge(d.cls)}${d.note ? ` <span class="muted small">${esc(d.note)}</span>` : ""}</p>` : d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}

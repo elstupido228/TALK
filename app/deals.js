@@ -15,6 +15,15 @@ CREATE TABLE IF NOT EXISTS deals (
   amount_mln  REAL,
   term_months INTEGER,
   comment     TEXT,
+  asset_cost_mln REAL,
+  delivery_due TEXT,
+  advance_pct REAL,
+  works_scope TEXT,
+  funding_rate_pct REAL,
+  margin_pct REAL,
+  guarantor TEXT,
+  guarantor_inn TEXT,
+  approval_status TEXT,
   stage       TEXT NOT NULL,
   cls         INTEGER,
   note        TEXT,
@@ -75,6 +84,9 @@ function createDeals(db, { portfolio, clients = null } = {}) {
   const cols = new Set(db.prepare("PRAGMA table_info(deals)").all().map((c) => c.name));
   if (!cols.has("term_months")) db.exec("ALTER TABLE deals ADD COLUMN term_months INTEGER");
   if (!cols.has("comment")) db.exec("ALTER TABLE deals ADD COLUMN comment TEXT");
+  for (const [column, type] of [["asset_cost_mln", "REAL"], ["delivery_due", "TEXT"], ["advance_pct", "REAL"], ["works_scope", "TEXT"], ["funding_rate_pct", "REAL"], ["margin_pct", "REAL"], ["guarantor", "TEXT"], ["guarantor_inn", "TEXT"], ["approval_status", "TEXT"]]) {
+    if (!cols.has(column)) db.exec(`ALTER TABLE deals ADD COLUMN ${column} ${type}`);
+  }
   // исход сделки (сейчас только отказ) и стоп-фактор оценки
   if (!cols.has("outcome")) {
     db.exec("ALTER TABLE deals ADD COLUMN outcome TEXT; ALTER TABLE deals ADD COLUMN outcome_reason TEXT; ALTER TABLE deals ADD COLUMN outcome_at INTEGER; ALTER TABLE deals ADD COLUMN stop_factor TEXT");
@@ -105,7 +117,7 @@ function createDeals(db, { portfolio, clients = null } = {}) {
     events: db.prepare("SELECT e.*, u.name user_name, u.email user_email FROM deal_events e LEFT JOIN users u ON u.id = e.user_id WHERE deal_id = ? ORDER BY at DESC, e.id DESC"),
     move: db.prepare("UPDATE deals SET stage = ?, updated_at = ? WHERE id = ?"),
     setCheck: db.prepare("UPDATE deals SET title = ?, cls = ?, note = ?, updated_at = ? WHERE id = ?"),
-    edit: db.prepare("UPDATE deals SET inn = ?, asset = ?, amount_mln = ?, term_months = ?, comment = ?, updated_at = ? WHERE id = ?"),
+    edit: db.prepare("UPDATE deals SET inn = ?, asset = ?, amount_mln = ?, term_months = ?, comment = ?, asset_cost_mln = ?, delivery_due = ?, advance_pct = ?, works_scope = ?, funding_rate_pct = ?, margin_pct = ?, guarantor = ?, guarantor_inn = ?, approval_status = ?, updated_at = ? WHERE id = ?"),
     outcome: db.prepare("UPDATE deals SET outcome = ?, outcome_reason = ?, outcome_at = ?, updated_at = ? WHERE id = ?"),
     setCalc: db.prepare("UPDATE deals SET cls = ?, note = ?, stop_factor = ?, updated_at = ? WHERE id = ?"),
     archive: db.prepare("UPDATE deals SET archived_at = ?, updated_at = ? WHERE id = ?"),
@@ -121,11 +133,11 @@ function createDeals(db, { portfolio, clients = null } = {}) {
     return c?.id ?? null;
   }
 
-  function create({ title, inn = null, client_code = null, client_id, asset = null, amount_mln = null, term_months = null, comment = null, stage = "application", cls = null, note = null, stop_factor = null, demo = 0, userId = null, at = Date.now() }) {
+  function create({ title, inn = null, client_code = null, client_id, asset = null, amount_mln = null, term_months = null, comment = null, asset_cost_mln = null, delivery_due = null, advance_pct = null, works_scope = null, funding_rate_pct = null, margin_pct = null, guarantor = null, guarantor_inn = null, approval_status = null, stage = "application", cls = null, note = null, stop_factor = null, demo = 0, userId = null, at = Date.now() }) {
     if (!STAGE_IDS.includes(stage)) throw new Error(`неизвестная стадия ${stage}`);
     if (client_id === undefined) client_id = clientFor({ inn, client_code, title });
     const id = Number(q.insert.run(title, inn, client_code, client_id, asset, amount_mln, stage, cls, note, stop_factor, demo, userId, userId, at, at).lastInsertRowid);
-    if (term_months !== null || comment) q.edit.run(inn, asset, amount_mln, term_months, comment, at, id);
+    q.edit.run(inn, asset, amount_mln, term_months, comment, asset_cost_mln, delivery_due, advance_pct, works_scope, funding_rate_pct, margin_pct, guarantor, guarantor_inn, approval_status, at, id);
     q.event.run(id, at, userId, null, stage, `Сделка создана на стадии «${stageTitle(stage)}»`);
     return id;
   }
@@ -189,11 +201,11 @@ function createDeals(db, { portfolio, clients = null } = {}) {
     edit(id, v, userId) {
       const d = q.get.get(id);
       if (!d) return null;
-      const LABEL = { inn: "ИНН", asset: "предмет", amount_mln: "сумма, млн", term_months: "срок, мес.", comment: "примечание" };
+      const LABEL = { inn: "ИНН", asset: "предмет", amount_mln: "расчётная сумма договора, млн", term_months: "срок лизинга, мес.", asset_cost_mln: "стоимость предмета, млн", delivery_due: "срок поставки", advance_pct: "аванс, %", works_scope: "ПНР / СМР", funding_rate_pct: "ставка фондирования, %", margin_pct: "маржа, %", guarantor: "поручитель", guarantor_inn: "ИНН поручителя", approval_status: "статус согласования", comment: "примечание" };
       const changed = Object.keys(LABEL).filter((k) => (d[k] ?? null) !== (v[k] ?? null));
       if (!changed.length) return [];
-      q.edit.run(v.inn, v.asset, v.amount_mln, v.term_months, v.comment, Date.now(), id);
-      const show = (k, x) => (x === null || x === undefined || x === "" ? "—" : k === "comment" ? `«${String(x).slice(0, 60)}»` : k === "amount_mln" ? String(x).replace(".", ",") : String(x));
+      q.edit.run(v.inn, v.asset, v.amount_mln, v.term_months, v.comment, v.asset_cost_mln, v.delivery_due, v.advance_pct, v.works_scope, v.funding_rate_pct, v.margin_pct, v.guarantor, v.guarantor_inn, v.approval_status, Date.now(), id);
+      const show = (k, x) => (x === null || x === undefined || x === "" ? "—" : k === "comment" ? `«${String(x).slice(0, 60)}»` : ["amount_mln", "asset_cost_mln", "advance_pct", "funding_rate_pct", "margin_pct"].includes(k) ? String(x).replace(".", ",") : String(x));
       q.event.run(id, Date.now(), userId, null, null, `Изменено: ${changed.map((k) => `${LABEL[k]} ${show(k, d[k])} → ${show(k, v[k])}`).join("; ")}`);
       return changed;
     },

@@ -115,6 +115,22 @@ function createApp(db, opts = {}) {
     if (amount !== null && !(amount > 0 && amount < 1e6)) errors.amount = "Сумма — положительное число, млн руб.";
     const term = num(f.term);
     if (term !== null && !(Number.isInteger(term) && term >= 1 && term <= 120)) errors.term = "Срок — целое число месяцев от 1 до 120.";
+    const optionalNumber = (key, label, { min = 0, max = 1e6 } = {}) => {
+      const value = num(f[key]);
+      if (value !== null && !(value >= min && value <= max)) errors[key] = `${label} — число от ${min} до ${max}.`;
+      return value;
+    };
+    const asset_cost_mln = optionalNumber("asset_cost", "Стоимость предмета, млн руб.", { min: 0.01 });
+    const advance_pct = optionalNumber("advance_pct", "Аванс, %", { min: 0, max: 100 });
+    const funding_rate_pct = optionalNumber("funding_rate_pct", "Ставка фондирования, %", { min: 0, max: 100 });
+    const margin_pct = optionalNumber("margin_pct", "Маржа, %", { min: -100, max: 100 });
+    const delivery_due = String(f.delivery_due || "").trim() || null;
+    if (delivery_due && !/^\d{4}-\d{2}-\d{2}$/.test(delivery_due)) errors.delivery_due = "Срок поставки — дата.";
+    const guarantor_inn_raw = String(f.guarantor_inn || ""), guarantor_inn = guarantor_inn_raw.replace(/\D/g, "") || null;
+    if (guarantor_inn_raw && (/[^\d\s]/.test(guarantor_inn_raw) || !/^(\d{10}|\d{12})$/.test(guarantor_inn))) errors.guarantor_inn = "ИНН поручителя — 10 или 12 цифр.";
+    const approval_status = String(f.approval_status || "").trim() || null;
+    const approvalStatuses = new Set(["На согласовании", "Рассмотрено", "Одобрено", "Отклонено", "Передано на мониторинг"]);
+    if (approval_status && !approvalStatuses.has(approval_status)) errors.approval_status = "Выберите статус согласования из списка.";
     const asset = W.ASSETS.includes(f.asset) ? f.asset : null;
     const client_name = String(f.client_name || "").trim().slice(0, 200) || null, contact_name = String(f.contact_name || "").trim().slice(0, 120) || null;
     const phone = String(f.phone || "").trim().slice(0, 40) || null;
@@ -122,12 +138,12 @@ function createApp(db, opts = {}) {
     // ошибка не одного поля, а формы целиком — показывается над полями (errors.any)
     if (launch && !inn && !asset && !client_name && !errors.inn) errors.any = "Укажите ИНН или наименование клиента либо выберите предмет лизинга.";
     if (Object.keys(errors).length) throw Object.assign(new Error(Object.values(errors).join(" ")), { status: 400, errors });
-    return { inn: inn || null, asset, amount_mln: amount, term_months: term, comment: String(f.comment || "").trim().slice(0, 500) || null, client: { name: client_name, contact_name, phone } };
+    return { inn: inn || null, asset, amount_mln: amount, term_months: term, comment: String(f.comment || "").trim().slice(0, 500) || null, asset_cost_mln, delivery_due, advance_pct, works_scope: String(f.works_scope || "").trim().slice(0, 120) || null, funding_rate_pct, margin_pct, guarantor: String(f.guarantor || "").trim().slice(0, 200) || null, guarantor_inn, approval_status, client: { name: client_name, contact_name, phone } };
   }
 
   // Ответ после успешного действия: перенаправление и короткое сообщение (cookie flash читает скрипт форм)
   const done = (res, to, msg) => H.redirect(res, to, { "set-cookie": `flash=${encodeURIComponent(msg)}; Path=/; Max-Age=60; SameSite=Lax` });
-  const FIELD_LABEL = { inn: "ИНН", asset: "предмет", amount_mln: "сумма", term_months: "срок", comment: "примечание", client: "клиент" };
+  const FIELD_LABEL = { inn: "ИНН", asset: "предмет", amount_mln: "расчётная сумма договора", term_months: "срок лизинга", asset_cost_mln: "стоимость предмета", delivery_due: "срок поставки", advance_pct: "аванс", works_scope: "ПНР / СМР", funding_rate_pct: "ставка фондирования", margin_pct: "маржа", guarantor: "поручитель", guarantor_inn: "ИНН поручителя", approval_status: "статус согласования", comment: "примечание", client: "клиент" };
 
   // Одноразовые токены формы запуска: повторная отправка той же формы (двойной клик, повтор после обрыва связи)
   // не создаёт вторую сделку, а ведёт к уже созданной. null — сделка ещё создаётся.
