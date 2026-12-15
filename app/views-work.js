@@ -11,7 +11,7 @@ const { today, status: taskStatus } = require("./tasks");
 
 const STATUS = { working: "работает", target: "в разработке", backlog: "в разработке" };
 const ASSETS = ["Грузовой транспорт", "Легковой транспорт", "Спецтехника", "Оборудование", "Другое"];
-const PIPE = ["application", "assessment", "approval", "decision", "contract"]; // до выдачи
+const { PIPE } = DF;
 const OVERDUE = ["overdue_30", "overdue_30plus"];
 const FORWARD = [...PIPE, "monitoring"]; // обычный ход сделки; просрочка — не «следующий шаг», а событие
 const REFUSAL_REASONS = ["Стоп-фактор: класс 3 на всех четырёх датах", "Клиент не прошёл проверку", "Клиент отказался", "Не устроили условия", "Другое"];
@@ -50,10 +50,10 @@ function newDealForm(form = {}) {
 function dashboardPage(user, m) {
   const D = active(m.deals), s = m.summary, z = s.zones;
   const by = (ids) => D.filter((d) => ids.includes(d.stage));
-  const pipe = by(PIPE), mon = by(["monitoring"]), over = by(OVERDUE);
+  const mon = by(["monitoring"]), over = by(OVERDUE);
   // те же отборы, что у списка, куда ведёт плитка (app/deal-filter.js) — число на плитке и строки списка совпадают
   const set = (name) => DF.filterDeals(m.deals, { set: name, status: "active" });
-  const won = set("contract"), stuck = set("stuck");
+  const pipe = set("pipe"), won = set("contract"), stuck = set("stuck");
   const today = new Date().toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long" });
   const maxN = Math.max(1, ...STAGES.map((st) => D.filter((d) => d.stage === st.id).length));
   const pct = (n) => Math.round((100 * n) / s.total);
@@ -90,7 +90,7 @@ ${m.canEdit || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) :
     <p class="zleg"><span><i class="z-red"></i>красная ${z.red}</span><span><i class="z-yellow"></i>жёлтая ${z.yellow}</span><span><i class="z-green"></i>зелёная ${z.green}</span><span><i class="z-grey"></i>дефолт ${z.grey}</span></p>
     <h3>Требуют внимания</h3>
     <ul class="list">${s.worst.map((w) => `<li><a href="/monitoring#card=${encodeURIComponent(w.client)}"><span>${esc(w.name || "Клиент без наименования")}<br><span class="muted small">${w.inn ? `ИНН ${esc(w.inn)} · ` : ""}${esc(w.sector)}</span></span><span class="score" title="балл">${w.score}</span></a></li>`).join("")}</ul>
-    <p class="muted small">Условный портфель: данные синтетические.</p>
+    <p class="muted small"><a href="/monitoring">Методическая карта ТАЛК · версия ${s.mapVersion}</a> · Демонстрационные данные</p>
   </section>
   <section class="panel">
     <h2>Последние сделки</h2>

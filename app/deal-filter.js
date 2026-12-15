@@ -7,12 +7,12 @@ const STATUSES = { active: "В работе", refused: "Отказы", archived:
 
 // Наборы для плиток главной: одна функция и для числа на плитке, и для списка, в который ведёт плитка
 const STUCK_DAYS = 14;
-const PIPE = ["application", "assessment", "decision", "contract"];
+const PIPE = STAGES.filter(s => s.beforeIssue).map(s => s.id);
 const monthStart = (now = Date.now()) => { const [y, m] = new Date(now).toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" }).split("-"); return Date.parse(`${y}-${m}-01T00:00:00+03:00`); };
 const monthName = (now = Date.now()) => new Date(now).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", month: "long" });
 const SETS = {
-  pipe: { title: "в работе до выдачи (заявка — договор)", test: (d) => PIPE.includes(d.stage) },
-  stuck: { title: `дольше ${STUCK_DAYS} дней на одной стадии до выдачи`, test: (d) => PIPE.includes(d.stage) && Date.now() - (d.stage_at || d.created_at) > STUCK_DAYS * 86400000 },
+  pipe: { title: "в работе до выдачи (заявка — договор)", test: (d) => statusOf(d) === "active" && PIPE.includes(d.stage) },
+  stuck: { title: `дольше ${STUCK_DAYS} дней на одной стадии до выдачи`, test: (d) => SETS.pipe.test(d) && Date.now() - (d.stage_at || d.created_at) > STUCK_DAYS * 86400000 },
   contract: { title: "заключены в этом месяце (переход на «Договор»)", test: (d) => (d.contract_at || 0) >= monthStart() },
   overdue: { title: "в просрочке (до 30 и свыше 30 дней)", test: (d) => ["overdue_30", "overdue_30plus"].includes(d.stage) },
 };
@@ -71,4 +71,4 @@ function qs(f, patch = {}) {
   return s ? "?" + s : "";
 }
 
-module.exports = { parseFilter, filterDeals, sortDeals, qs, STATUSES, SORTS, SETS, STUCK_DAYS, monthStart, monthName, statusOf };
+module.exports = { parseFilter, filterDeals, sortDeals, qs, STATUSES, SORTS, SETS, PIPE, STUCK_DAYS, monthStart, monthName, statusOf };

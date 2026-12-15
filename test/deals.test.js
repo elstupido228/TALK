@@ -8,6 +8,45 @@ const { createGateway } = require("../app/extract/gateway");
 const { createConnectors } = require("../app/connectors/core");
 
 const PASS = "Test-pass-123";
+test("согласование и другие стадии до выдачи: плитки, список, CSV и канбан совпадают", async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  db.exec("SAVEPOINT dashboard");
+  try {
+    db.exec("UPDATE deals SET archived_at = 1");
+    const insert = db.prepare("INSERT INTO deals(title, stage, amount_mln, created_at, updated_at) VALUES ('Контроль', ?, 4, ?, ?)");
+    const id = Number(insert.run("approval", now - 16 * 86400000, now).lastInsertRowid);
+    const check = async (set, count) => {
+      const home = (await get("/", team))[1];
+      const link = home.match(new RegExp('href="(/deals/list[?]set=' + set + '[^"]*)"><span>[^<]+</span><b>([0-9]+)</b><small>([^<]*)'));
+      assert.strictEqual(Number(link[2]), count, set);
+      if (count && set === "pipe") assert.match(link[3], /^4/);
+      const url = link[1].replaceAll("&amp;", "&");
+      const expected = count ? [id] : [];
+      for (const route of [url, url.replace("/list", "")]) {
+        const html = (await get(route, team))[1];
+        assert.deepStrictEqual([...html.matchAll(/href="\/deals\/(\d+)"/g)].map(m => +m[1]), expected, route);
+      }
+      const csv = (await get(url.replace("list?", "export.csv?"), team))[1];
+      assert.deepStrictEqual([...csv.matchAll(/^(\d+);/gm)].map(m => +m[1]), expected);
+      if (count) assert.match(csv, /;4;/);
+    };
+    for (const stage of ["approval", "application", "assessment", "decision", "contract"]) {
+      db.prepare("UPDATE deals SET stage=? WHERE id=?").run(stage, id);
+      await check("pipe", 1);
+      await check("stuck", 1);
+    }
+    db.prepare("UPDATE deals SET stage='approval', created_at=? WHERE id=?").run(now - 14 * 86400000, id);
+    await check("pipe", 1);
+    await check("stuck", 0);
+    db.prepare("UPDATE deals SET outcome='refused', created_at=1 WHERE id=?").run(id);
+    await check("pipe", 0);
+    await check("stuck", 0);
+  } finally {
+    db.exec("ROLLBACK TO dashboard");
+    db.exec("RELEASE dashboard");
+  }
+});
 let server, base, db, team, curator, filesDir;
 before(async () => {
   db = open(":memory:");

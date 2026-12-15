@@ -10,7 +10,7 @@ const { calcPage } = require("./calc/build");
 const { createGateway } = require("./extract/gateway");
 const { monitoringPage } = require("./monitoring/build");
 const { portfolioSummary } = require("./monitoring/summary");
-const { defaultEws } = require("./monitoring/ews");
+const { createEws } = require("./monitoring/ews");
 const { createRiskMaps } = require("./monitoring/risk-maps");
 const { createDeals } = require("./deals");
 const { createClients, norm } = require("./clients");
@@ -81,7 +81,7 @@ function createApp(db, opts = {}) {
     });
   }
   const clients = createClients(db);
-  const ews = opts.ews || defaultEws();
+  const ews = opts.ews || createEws();
   const riskMaps = createRiskMaps(db, ews.model);
   ews.setExpertMap(() => riskMaps.active());
   const deals = opts.deals || createDeals(db, { portfolio: portfolioSummary(ews), clients });

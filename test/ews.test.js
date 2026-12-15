@@ -91,7 +91,18 @@ test("экспертная карта версионируется и перес
   assert.strictEqual(before.active.version, 1);
   const ai = await json("/api/ews/portfolio?mode=ai", "talk");
   const cfg = structuredClone(before.active.config);
-  cfg.factors.find((f) => f.name === "late_cnt_6m").weight = 0;
+  cfg.factors.find((f) => f.name === "late_cnt_6m").enabled = false;
+  async function reconcile(port) {
+    const { red, yellow, green, grey } = port.zones;
+    const home = await (await get("/")).text();
+    assert.ok(home.includes(`Методическая карта ТАЛК · версия ${port.map_version}`));
+    assert.ok(home.includes(`Зоны: красная ${red.clients}, жёлтая ${yellow.clients}, зелёная ${green.clients}, просрочка ${grey.clients}`), "сводка не совпадает с портфелем");
+    for (const c of port.clients) {
+      const card = await json("/api/ews/clients/" + encodeURIComponent(c.client) + "?mode=expert&months=3");
+      assert.deepStrictEqual([card.score, card.zone], [c.score, c.zone], c.client);
+    }
+  }
+  await reconcile(await json("/api/ews/portfolio?mode=expert"));
   const save = await fetch(base + "/api/ews/risk-map", { method: "POST", headers: { cookie: cookies.talk, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...cfg, comment: "Не учитывать опоздания" }) });
   assert.strictEqual(save.status, 200);
   const changed = await save.json();
@@ -101,6 +112,15 @@ test("экспертная карта версионируется и перес
   assert.deepStrictEqual([expert.mode, expert.map_version], ["expert", 2]);
   assert.notDeepStrictEqual(expert.clients.map((c) => c.score), ai.clients.map((c) => c.score));
   const aiAgain = await json("/api/ews/portfolio?mode=ai", "talk");
+  await reconcile(expert);
+  const restored = await fetch(base + "/api/ews/risk-map/" + before.active.id + "/restore", {
+    method: "POST", headers: { cookie: cookies.talk, origin: base }
+  });
+  assert.strictEqual(restored.status, 200);
+  const original = await json("/api/ews/portfolio?mode=expert");
+  assert.strictEqual(original.map_version, 3);
+  assert.deepStrictEqual(original.clients, ai.clients);
+  await reconcile(original);
   assert.deepStrictEqual(aiAgain.clients.map((c) => c.score), ai.clients.map((c) => c.score));
   assert.strictEqual((await fetch(base + "/api/ews/risk-map", { method: "POST", headers: { cookie: cookies.talk, "content-type": "application/json" }, body: JSON.stringify(cfg) })).status, 403);
 });
@@ -124,6 +144,12 @@ test("шаблон и пример выгрузки — файлы xlsx с Conte
   assert.strictEqual(r.suggested_date, "2026-09-30");
   const a = await json("/api/ews/portfolio", "talk");
   const b = await json(`/api/ews/portfolio?dataset=${r.dataset}`, "talk");
+  await json(`/api/ews/portfolio?dataset=${r.dataset}&date=2025-11-30&mode=expert`, "talk");
+  for (const role of ["talk", "admin"]) {
+    const home = await (await get("/", role)).text();
+    assert.match(home, /Портфель мониторинга на 30\.09\.2026/);
+    assert.ok(!home.includes(r.dataset));
+  }
   assert.strictEqual(b.label, "upload");
   assert.deepStrictEqual(b.clients.map((c) => [c.client, c.score, c.zone]), a.clients.map((c) => [c.client, c.score, c.zone]));
   // чужая выгрузка не видна

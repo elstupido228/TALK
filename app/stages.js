@@ -3,6 +3,7 @@
 module.exports = [
   {
     id: "application",
+    beforeIssue: true,
     title: "Заявка",
     status: "working",
     href: "/deals",
@@ -11,6 +12,7 @@ module.exports = [
   },
   {
     id: "assessment",
+    beforeIssue: true,
     title: "Оценка клиента",
     status: "working",
     href: "/calc",
@@ -20,6 +22,7 @@ module.exports = [
   },
   {
     id: "approval",
+    beforeIssue: true,
     title: "Согласование служб",
     status: "target",
     summary: "Итог согласования служб по заявке: на согласовании, рассмотрено, одобрено или отклонено. До подключения 1С статус ведётся в карточке сделки.",
@@ -27,6 +30,7 @@ module.exports = [
   },
   {
     id: "decision",
+    beforeIssue: true,
     title: "Решение",
     status: "target",
     summary: "Класс клиента и стоп-фактор «класс 3 на всех четырёх датах» → предложение по решению и маршрут согласования.",
@@ -34,6 +38,7 @@ module.exports = [
   },
   {
     id: "contract",
+    beforeIssue: true,
     title: "Договор",
     status: "backlog",
     summary: "Оформление договора лизинга, график платежей, передача предмета лизинга.",
