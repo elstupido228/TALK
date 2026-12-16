@@ -1,8 +1,8 @@
 // Сводка портфеля для главной: зоны на дату оценки — из того же расчёта, что API и страница «Мониторинг» (ews.js).
 const { defaultEws } = require("./ews");
 
-function compute(ews) {
-  const p = ews.portfolio("demo", undefined, undefined, "expert");
+function compute(ews,user) {
+  const p = ews.portfolio("demo", undefined, user, "expert");
   const assetOf = ews.dataset("demo").assets;
   const zones = Object.fromEntries(Object.entries(p.zones).map(([z, v]) => [z, v.clients]));
   const exposure = Object.fromEntries(Object.entries(p.zones).map(([z, v]) => [z, v.exposure]));
@@ -12,4 +12,4 @@ function compute(ews) {
 }
 
 // EWS кеширует расчёт внутри набора по дате, режиму и версии карты.
-module.exports = { portfolioSummary: (ews = defaultEws()) => compute(ews) };
+module.exports = { portfolioSummary: (ews = defaultEws(),user) => compute(ews,user) };

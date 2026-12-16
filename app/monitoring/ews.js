@@ -62,9 +62,14 @@ function createEws(opts = {}) {
   // набор данных: demo или выгрузка этого пользователя (чужие выгрузки не видны)
   function dataset(id, user) {
     sweep();
-    if (!id || id === "demo") return demoSet();
+    if (!id || id === "demo") {
+      const ds=demoSet();
+      if (!user?.codes) return ds;
+      const clients=new Map([...ds.idx.clients].filter(([key])=>user.codes.has(key)));
+      return {...ds,idx:{...ds.idx,clients},cache:new Map()};
+    }
     const s = sets.get(id);
-    if (!s || s.owner !== user?.id) throw err(404, "not_found", "Выгрузка не найдена или срок расчёта истёк — загрузите файл снова.");
+    if (!s || s.owner !== (user?.datasetOwner ?? user?.id)) throw err(404, "not_found", "Выгрузка не найдена или срок расчёта истёк — загрузите файл снова.");
     s.expires = Date.now() + UPLOAD_TTL_MS;
     return s;
   }
@@ -79,12 +84,12 @@ function createEws(opts = {}) {
   const named = (ds, out) => ({ ...out, clients: out.clients.map((c) => ({ ...c, ...party(ds, c.client) })) });
 
   // ---------- карта ----------
-  function modelInfo() {
+  function modelInfo(user) {
     const { lead, ...validation } = model.validation;
     return {
       version: model.version, file: path.basename(modelFile), data: model.data, target: model.target, scaling: model.scaling,
       zones: model.zones, vars: model.vars, candidates: model.candidates,
-      validation: { ...validation, lead: { ...lead, cases: lead.cases.map((c) => { const ds = demoSet(); return ds.idx.clients.has(c.client) ? { ...c, ...party(ds, c.client) } : { ...c, name: null, inn: null, pool: true }; }) } },
+      validation: { ...validation, lead: { ...lead, cases: lead.cases.filter(c=>!user?.codes || user.codes.has(c.client)).map((c) => { const ds = demoSet(); return ds.idx.clients.has(c.client) ? { ...c, ...party(ds, c.client) } : { ...c, name: null, inn: null, pool: true }; }) } },
       features: F.FEATURES.map(({ name, label, group }) => ({ name, label, group })), events: Object.values(F.EV),
       disclaimer: DISCLAIMER,
     };
@@ -305,11 +310,11 @@ function createEws(opts = {}) {
     let idx;
     try { idx = F.prepare(data); } catch (e) { throw err(400, "bad_file", `Ошибка расчёта по выгрузке: ${e.message}`); }
     sweep();
-    for (const [id, s] of sets) if (s.owner === user.id) sets.delete(id); // одна выгрузка на пользователя
+    for (const [id, s] of sets) if (s.owner === (user.datasetOwner ?? user.id)) sets.delete(id); // одна выгрузка на пользователя
     while ([...sets.values()].filter((s) => s.owner).length >= uploadMax) sets.delete([...sets.keys()].find((k) => k !== "demo"));
     const id = crypto.randomBytes(9).toString("base64url");
     const parties = new Map(data.clients.filter((c) => c.name || c.inn).map((c) => [c.client, { name: c.name || null, inn: c.inn ? String(c.inn).replace(/\D/g, "") : null }]));
-    sets.set(id, { id, idx, parties, label: "upload", name: String(name).slice(0, 120), owner: user.id, expires: Date.now() + UPLOAD_TTL_MS, cache: new Map() });
+    sets.set(id, { id, idx, parties, label: "upload", name: String(name).slice(0, 120), owner: user.datasetOwner ?? user.id, expires: Date.now() + UPLOAD_TTL_MS, cache: new Map() });
     return { ...out, dataset: id, date: today, expires_in_s: UPLOAD_TTL_MS / 1000 };
   }
 

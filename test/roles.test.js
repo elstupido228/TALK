@@ -1,0 +1,190 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {open}=require("../app/db");
+const {createAuth,ROLES}=require("../app/auth");
+const {organization,roles}=require("../app/organization");
+const {createApp}=require("../app/server");
+const password=require("node:crypto").randomUUID();
+async function setup(t,demo){
+  const db=open(":memory:"), auth=createAuth(db);
+  for(const role of ROLES)auth.upsertUser({email:role+"@example.test",name:role,password,role});
+  const all=[require("../app/connectors/cbr"),require("../app/connectors/dadata"),require("../app/connectors/fin"),...require("../app/connectors/sandboxes")];
+  const env=Object.fromEntries(all.map(x=>["CONNECTOR_"+x.id.toUpperCase()+"_MODE","sandbox"]));
+  const app=createApp(db,{demo,connectors:require("../app/connectors/core").createConnectors(db,all,{env}),gateway:require("../app/extract/gateway").createGateway({db,env:{}})}).listen(0,"127.0.0.1");
+  await new Promise(resolve=>app.once("listening",resolve));
+  t.after(()=>{app.close();db.close();});
+  const base="http://127.0.0.1:"+app.address().port;
+  const query=(sql,...args)=>db.prepare(sql).all(...args);
+  const one=(...a)=>query(...a)[0];
+  const org=organization(db,demo);
+  const login=async(role="curator")=>{
+    const r=await fetch(base+"/login",{method:"POST",redirect:"manual",headers:{origin:base},body:new URLSearchParams({email:role+"@example.test",password})});
+    assert.equal(r.status,303);
+    const cookie=r.headers.get("set-cookie").split(";")[0];
+    return async(path,body)=>{
+      const r=await fetch(base+path,{redirect:"manual",headers:{cookie,origin:base},...(body?{method:"POST",body:new URLSearchParams(body)}:{})});
+      return {code:r.status,text:await r.text()};
+    };
+  };
+  return {db,query,one,org,login,base};
+}
+
+test("Дважды применённая схема, пять категорий, права вне демонстратора",async t=>{
+  const {db,org,login,base}=await setup(t,false);
+  organization(db,false);
+  assert.equal((await fetch(base+"/roles",{redirect:"manual"})).status,303);
+  for(const role of ROLES){
+    const req=await login(role);
+    assert.equal((await req("/")).code,200);
+    assert.equal((await req("/roles?demo=1",{op:"view",assignment:1})).code,403);
+    assert.equal((await req("/roles")).code,role==="admin"?200:403);
+    if(["curator","sber2b"].includes(role)){
+      assert.equal((await req("/deals?demo=1",{amount:"3"})).code,403);
+      assert.equal((await req("/api/ews/risk-map/1/restore",{})).code,403);
+    }
+  }
+  assert.equal(org.active().length,0);
+});
+
+test("Назначения, срок замещения, подчинение и сочетание областей",async t=>{
+  const {db,org}=await setup(t,false);
+  db.exec("INSERT INTO org_units VALUES (1,'A',NULL,1),(2,'B',NULL,1); INSERT INTO staff(id,unit) VALUES (1,1),(2,2),(3,2)");
+  const base={role:"manager",employee:1,unit:1,start:"2000-01-01",end:"9999-12-31",manager:2};
+  org.assign(base);
+  assert.throws(()=>org.assign({...base,role:"sales",manager:3}),/подчинение/);
+  assert.throws(()=>org.assign({...base,employee:2,manager:1}),/Цикл/);
+  org.assign({...base,role:"head",unit:2,end:"2010-01-01"});
+  assert.equal(org.active("2008-05-01").length,2);
+  assert.equal(org.active().length,1);
+  org.assign({...base,role:"director",unit:2});
+  const u=org.context({id:1,role:"admin"});
+  assert.ok(u.permits("edit",{owner_id:1}));
+  assert.ok(u.permits("read",{owner_id:2}));
+  assert.ok(!u.permits("edit",{owner_id:2}));
+  assert.ok(!u.permits("manage"));
+});
+
+test("Стенд, восемь ролей, изоляция сеансов, персональные исключения и журнал",async t=>{
+  const {login,org,one,db,base}=await setup(t,true);
+  const a=await login(), b=await login();
+  assert.equal((await fetch(base+"/roles",{redirect:"manual"})).status,303);
+  assert.equal((await a("/roles")).code,200);
+  assert.doesNotMatch((await a("/roles")).text,/name="action"/);
+  assert.equal(JSON.parse((await a("/api/ews/model")).text).can_upload,true);
+  assert.equal((await a("/deals",{client_name:"Стенд",asset:"Тест",amount:"4"})).code,303);
+  const view=id=>a("/roles",{op:"view",assignment:id||""});
+  for(const role of Object.keys(roles)){
+    const row=org.active().find(x=>x.role===role);
+    assert.equal((await view(row.id)).code,303);
+    const home=await a("/");
+    assert.equal(home.code,200,role);
+    assert.ok(home.text.includes("Вернуть полный доступ"),role);
+    const list=await a("/deals/list");
+    assert.equal(list.code,200);
+    const p=await a("/api/ews/portfolio");
+    assert.equal(p.code,["director","monitor","spa"].includes(role)?200:403,role);
+    if(["monitor","spa"].includes(role))assert.equal(JSON.parse(p.text).clients.length,1);
+    assert.equal((await a("/api/ews/risk-map/1/restore",{})).code,403);
+    assert.equal((await a("/api/ews/risk-map",{})).code,403);
+    assert.equal((await a("/roles",{op:"permission",subject:"role:manager",permission:"edit",value:"yes"})).code,role==="admin"?303:403);
+  }
+  const [east,west]=org.active().filter(x=>x.role==="manager");
+  const own=one("SELECT * FROM deals WHERE owner_id=?",east.employee);
+  const foreign=one("SELECT * FROM deals WHERE owner_id=?",west.employee);
+  await view(east.id);
+  for(const path of ["/deals","/deals/list","/deals/export.csv","/search?q="+encodeURIComponent("Пример"),"/clients"]){
+    const out=await a(path);
+    assert.equal(out.code,200,path);
+    assert.ok(!out.text.includes(foreign.title),path);
+    assert.ok(out.text.includes(own.title),path);
+  }
+  assert.equal((await a("/deals/"+foreign.id)).code,404);
+  assert.equal((await a("/api/deals/"+foreign.id+"/files")).code,403);
+  assert.equal((await a("/clients/"+foreign.client_id)).code,403);
+  assert.equal((await a("/deals/"+foreign.id+"/comment",{text:"Нельзя"})).code,404);
+  assert.equal((await b("/deals/"+foreign.id)).code,200);
+  const permission=(subject,value)=>b("/roles",{op:"permission",subject,permission:"edit",value});
+  const comment=()=>a("/deals/"+own.id+"/comment",{text:"Тест"});
+  assert.equal((await comment()).code,303);
+  const actor=one("SELECT id FROM users WHERE role='curator' ORDER BY id").id;
+  assert.ok(one("SELECT id FROM org_log WHERE actor=? AND employee=? AND role='manager' AND action='POST'",actor,east.employee));
+  assert.equal((await permission("role:manager","no")).code,303);
+  assert.equal((await comment()).code,403);
+  assert.equal((await permission("staff:"+east.employee,"yes")).code,303);
+  assert.equal((await comment()).code,303);
+  await permission("staff:"+east.employee,"no");
+  await permission("role:manager","yes");
+  assert.equal((await comment()).code,403);
+  await permission("staff:"+east.employee,"default");
+  assert.equal((await comment()).code,303);
+  await view();
+  assert.equal((await a("/deals/"+foreign.id)).code,200);
+  assert.equal((await a("/api/ews/risk-map/1/restore",{})).code,200);
+});
+
+test("Передача с двумя поручениями, отказ без частичных изменений, два отдела и очередь",async t=>{
+  const {db,query,one,org,login}=await setup(t,true);
+  const a=await login();
+  const [east,west]=org.active().filter(x=>x.role==="manager");
+  const head=org.active().find(x=>x.role==="head");
+  const own=one("SELECT * FROM deals WHERE owner_id=?",east.employee);
+  const foreign=one("SELECT * FROM deals WHERE owner_id=?",west.employee);
+  const insert=db.prepare("INSERT INTO tasks(deal_id,text,due,assignee_id,created_at) VALUES(?,?,?,?,1)");
+  const first=insert.run(own.id,"Оставить","2031-02-01",head.employee).lastInsertRowid;
+  const second=insert.run(own.id,"Передать","2031-02-02",east.employee).lastInsertRowid;
+  const other=insert.run(foreign.id,"ЗападнаяЗадача","2031-02-02",west.employee).lastInsertRowid;
+  const file=db.prepare("INSERT INTO deal_files(deal_id,name,mime,size,at) VALUES(?,'other.pdf','application/pdf',11,1)").run(foreign.id).lastInsertRowid;
+  const view=assignment=>a("/roles",{op:"view",assignment});
+  await view(head.id);
+  assert.equal((await a("/files/"+file)).code,403);
+  assert.equal((await a("/files/"+file+"/delete",{})).code,403);
+  assert.equal((await a("/tasks/"+other+"/done",{})).code,403);
+  assert.equal(one("SELECT done_at FROM tasks WHERE id=?",other).done_at,null);
+  assert.doesNotMatch((await a("/tasks?all=1")).text,/ЗападнаяЗадача/);
+  assert.match((await a("/tasks?all=1")).text,/Оставить/);
+  const queue=one("SELECT id,title FROM deals WHERE owner_id IS NULL");
+  assert.ok(!(await a("/roles")).text.includes(queue.title));
+  db.prepare("INSERT INTO deal_units VALUES(?,?)").run(queue.id,east.unit);
+  assert.ok((await a("/roles")).text.includes(queue.title));
+  await view("");
+  const send=body=>a("/deals/"+own.id+"/owner",body);
+  const args={previous:east.employee,owner_id:west.employee,["task_"+first]:head.employee,["task_"+second]:west.employee};
+  const snapshot=()=>JSON.stringify([one("SELECT owner_id FROM deals WHERE id=?",own.id),query("SELECT * FROM tasks"),query("SELECT * FROM deal_units"),query("SELECT * FROM org_log")]);
+  const before=snapshot();
+  assert.equal((await send({...args,["task_"+second]:""})).code,400);
+  assert.equal(snapshot(),before);
+  db.prepare("UPDATE users SET disabled=1 WHERE id=?").run(east.employee);
+  assert.equal((await send({...args,["task_"+second]:east.employee})).code,400);
+  assert.equal(snapshot(),before);
+  db.prepare("UPDATE users SET disabled=0 WHERE id=?").run(east.employee);
+  args["task_"+first]=west.employee;
+  args["task_"+second]=head.employee;
+  assert.equal((await send(args)).code,400);
+  assert.equal(snapshot(),before);
+  const director=org.active().find(x=>x.role==="director");
+  db.prepare("UPDATE tasks SET assignee_id=? WHERE id=?").run(director.employee,first);
+  args["task_"+first]=director.employee;
+  args["task_"+second]=west.employee;
+  assert.equal((await send(args)).code,303);
+  assert.deepEqual(query("SELECT * FROM tasks WHERE deal_id=? ORDER BY id",own.id).map(t=>[t.assignee_id,t.due]),[[director.employee,"2031-02-01"],[west.employee,"2031-02-02"]]);
+  assert.equal(one("SELECT owner_id FROM deals WHERE id=?",own.id).owner_id,west.employee);
+  assert.equal((await send(args)).code,400);
+});
+
+test("Администратор назначает сотрудника, меняет его права и завершает назначение",async t=>{
+  const {login,one}=await setup(t,false);
+  const admin=await login("admin"),worker=await login("team");
+  const save=f=>admin("/roles",f);
+  assert.equal((await save({op:"unit",name:"Север",branch:1})).code,303);
+  const unit=one("SELECT id FROM org_units").id;
+  const employee=one("SELECT id FROM users WHERE role='team'").id;
+  assert.equal((await save({op:"assign",employee,unit,role:"manager",scope:"own",start:"2020-01-01",end:"9999-12-31"})).code,303);
+  const create=()=>worker("/deals",{client_name:"Север",asset:"Тест",amount:"4"});
+  assert.equal((await create()).code,303);
+  assert.equal((await save({op:"permission",subject:"staff:"+employee,permission:"edit",value:"no"})).code,303);
+  assert.equal((await create()).code,403);
+  assert.equal((await save({op:"permission",subject:"staff:"+employee,permission:"edit",value:"default"})).code,303);
+  assert.equal((await save({op:"end",assignment:one("SELECT id FROM assignments").id})).code,303);
+  assert.equal((await create()).code,403);
+  assert.equal((await worker("/api/ews/risk-map/1/restore",{})).code,403);
+});

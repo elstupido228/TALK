@@ -21,7 +21,7 @@ const PERMISSIONS = {
   "ews.upload": ["admin", "team", "talk"], // загрузка выгрузки в «Мониторинг»; просмотр портфеля и карты — всем ролям
   "users.view": ["admin"],
 };
-const can = (user, perm) => !!user && (PERMISSIONS[perm] || []).includes(user.role);
+const can = (user, perm) => user?.access ? user.access(perm) : !!user && (PERMISSIONS[perm] || []).includes(user.role);
 
 const SESSION_TTL_MS = 12 * 3600 * 1000;
 const LOCK = { window_ms: 15 * 60 * 1000, max_per_email: 5, max_per_ip: 20 };

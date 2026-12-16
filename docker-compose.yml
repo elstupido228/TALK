@@ -35,6 +35,7 @@ services:
     image: talk-proto-staging:${STAGING_REVISION:-local}
     restart: unless-stopped
     environment:
+      TALK_STAGING_DEMO: "1"
       DATA_DIR: /data
       NODE_OPTIONS: --max-old-space-size=64
       CONNECTOR_DADATA_MODE: sandbox

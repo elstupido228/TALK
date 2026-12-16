@@ -61,7 +61,7 @@ const CSS = `
 `;
 
 function open(user, active) {
-  const help = [...HELP, ...(can(user, "users.view") ? ADMIN : [])];
+  const help = [...(user.demo || user.limited && user.permits("transfer") || can(user,"users.view") ? [["roles","/roles","Роли и права",ADMIN[0][3]]] : []), ...HELP, ...(can(user, "users.view") ? ADMIN : [])];
   return `<style>${CSS}</style>
 <div class="sh">
 <aside class="sh-side" aria-label="Меню портала">
@@ -69,13 +69,13 @@ function open(user, active) {
   <input type="checkbox" id="sh-toggle" class="sh-toggle"><label class="sh-burger" for="sh-toggle">${icon('<path d="M4 7h16M4 12h16M4 17h16"/>')}Меню</label>
   <div class="sh-drawer">
     <form class="sh-search" method="get" action="/search" role="search"><label class="sh-sr" for="sh-q">Поиск по порталу</label><input id="sh-q" name="q" placeholder="Поиск: клиент, ИНН, телефон" autocomplete="off"></form>
-    <nav class="sh-nav">${WORK.map(link(active, user.tasksDue)).join("")}</nav>
+    <nav class="sh-nav">${WORK.filter(([key])=>key!=="monitoring" || !user.permits || user.permits("portfolio")).map(link(active, user.tasksDue)).join("")}</nav>
     <div class="sh-cap">Справка</div>
     <nav class="sh-nav help">${help.map(link(active)).join("")}</nav>
-    <form class="sh-user" method="post" action="/logout"><b title="${esc(user.email)}">${esc(user.name || user.email)}</b>${esc(ROLE_TITLES[user.role])}<br><button type="submit">Выйти</button></form>
+    <form class="sh-user" method="post" action="/logout"><b title="${esc(user.email)}">${esc(user.name || user.email)}</b>${esc(user.viewLabel || (user.full ? "Полный доступ · стенд" : ROLE_TITLES[user.role]))}<br><button type="submit">Выйти</button></form>
   </div>
 </aside>
-<div class="sh-main">`;
+<div class="sh-main">${user.viewLabel?`<form class="inline-form" action="/roles" method="post"><input type="hidden" name="op" value="view"><b>${esc(user.viewLabel)} · ${esc(user.name)}</b> <button>Вернуть полный доступ</button></form>`:""}`;
 }
 const close = () => `</div></div>`;
 

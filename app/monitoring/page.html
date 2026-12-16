@@ -697,6 +697,10 @@ function renderRiskMap() {
   $("mapRed").value = c.zones.red; $("mapYellow").value = c.zones.yellow;
   $("mapFactors").innerHTML = `<thead><tr><th>Фактор</th><th>Группа</th><th>Включён</th><th class="r">Вес</th></tr></thead><tbody>` + c.factors.map((f) => `<tr data-factor="${esc(f.name)}"><td>${esc(f.label)}</td><td class="small muted">${esc(f.group)}</td><td><input type="checkbox" ${f.enabled ? "checked" : ""} aria-label="Включить фактор ${esc(f.label)}"></td><td class="r"><input class="num" type="number" min="0" max="5" step="0.1" value="${esc(f.weight)}" aria-label="Вес фактора ${esc(f.label)}"></td></tr>`).join("") + "</tbody>";
   $("mapVersions").innerHTML = RISK_MAP.versions.map((v) => `<span style="display:inline-flex;gap:6px;align-items:center;margin:6px 12px 0 0">Версия ${v.version}${v.active ? " (активна)" : ""}${v.comment ? ` — ${esc(v.comment)}` : ""}${v.active ? "" : `<button type="button" class="btn ghost sm" data-restore-map="${v.id}">Вернуть</button>`}</span>`).join("");
+  if (!MODEL.can_manage) {
+    document.querySelectorAll("#mapFactors input,#mapRed,#mapYellow,#mapComment").forEach(el => el.disabled = true);
+    document.querySelectorAll("#mapSave,[data-restore-map]").forEach(el => el.hidden = true);
+  }
 }
 async function saveRiskMap() {
   const factors = [...$("mapFactors").querySelectorAll("tbody tr")].map((tr) => ({ name: tr.dataset.factor, enabled: tr.querySelector('[type="checkbox"]').checked, weight: Number(tr.querySelector('[type="number"]').value) }));

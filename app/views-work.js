@@ -56,7 +56,7 @@ function dashboardPage(user, m) {
   const pipe = set("pipe"), won = set("contract"), stuck = set("stuck");
   const today = new Date().toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long" });
   const maxN = Math.max(1, ...STAGES.map((st) => D.filter((d) => d.stage === st.id).length));
-  const pct = (n) => Math.round((100 * n) / s.total);
+  const pct = (n) => s.total ? Math.round((100 * n) / s.total) : 0;
   const kr = m.keyRate?.data;
   const tile = (label, value, sub, href) => `<a class="tile" href="${href}"><span>${label}</span><b>${value}</b><small>${sub}</small></a>`;
   return layout({
@@ -81,7 +81,7 @@ ${m.canEdit || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) :
     <ul class="funnel">${STAGES.map((st) => { const ds = D.filter((d) => d.stage === st.id); return `<li><a href="/deals/list?stage=${st.id}"><span class="fl">${esc(st.title)}${st.status === "working" ? "" : ` <em>${STATUS[st.status]}</em>`}</span><span class="fb"><i style="width:${Math.round((100 * ds.length) / maxN)}%"></i></span><span class="fn">${ds.length}</span><span class="fs">${ds.length ? mln(sum(ds)) : ""}</span></a></li>`; }).join("")}</ul>
     <p><a class="btn" href="/deals">Открыть канбан →</a></p>
   </section>
-  <section class="panel">
+  ${user.permits && !user.permits("portfolio") ? "" : `<section class="panel">
     <h2>Портфель мониторинга на ${fdate(s.today)}</h2>
     <p class="muted small">Клиенты с действующими договорами (условные данные): ${s.total}. Это не сделки портала.</p>
     <div class="zbar" role="img" aria-label="Зоны: красная ${z.red}, жёлтая ${z.yellow}, зелёная ${z.green}, просрочка ${z.grey}">
@@ -91,7 +91,7 @@ ${m.canEdit || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) :
     <h3>Требуют внимания</h3>
     <ul class="list">${s.worst.map((w) => `<li><a href="/monitoring#card=${encodeURIComponent(w.client)}"><span>${esc(w.name || "Клиент без наименования")}<br><span class="muted small">${w.inn ? `ИНН ${esc(w.inn)} · ` : ""}${esc(w.sector)}</span></span><span class="score" title="балл">${w.score}</span></a></li>`).join("")}</ul>
     <p class="muted small"><a href="/monitoring">Методическая карта ТАЛК · версия ${s.mapVersion}</a> · Демонстрационные данные</p>
-  </section>
+  </section>`}
   <section class="panel">
     <h2>Последние сделки</h2>
     ${m.deals.length ? "" : `<p class="muted">Сделок пока нет.${m.canEdit ? " Создайте первую — кнопка «Создать сделку» вверху страницы." : ""}</p>`}
@@ -236,8 +236,10 @@ function archiveForm(d) {
 // Ответственный за сделку; передача другому — с подтверждением, с именем нового ответственного
 function ownerLine(d, m) {
   const name = d.owner_name || d.owner_email;
-  const others = (m.users || []).filter((u) => u.id !== d.owner_id);
-  const form = m.canEdit && others.length ? `<details class="owner-pass"><summary>передать</summary><form method="post" action="/deals/${d.id}/owner" class="inline-form">
+  const others = (m.owners || m.users || []).filter((u) => u.id !== d.owner_id);
+  const form = m.canTransfer && others.length ? `<details class="owner-pass"><summary>передать</summary><form method="post" action="/deals/${d.id}/owner" class="inline-form">
+  <input type="hidden" name="previous" value="${d.owner_id||""}">
+  ${m.tasks.filter(t=>!t.done_at).map(t=>`<label>${esc(t.text)} · ${esc(t.due)}<select required name="task_${t.id}"><option value="">Выберите исполнителя</option>${m.users.map(u=>`<option value="${u.id}">${esc(u.name||u.email)}${u.id===t.assignee_id?" · оставить":""}</option>`).join("")}</select></label>`).join("")}
   <label class="sr" for="ow-to">Новый ответственный</label><select id="ow-to" name="owner_id" required><option value="">— кому —</option>${others.map((u) => `<option value="${u.id}">${esc(u.name || u.email)}</option>`).join("")}</select>
   <button type="submit" data-confirm="${esc(`Передать сделку «${d.title}» сотруднику «{select}»? Он станет ответственным; запись появится в ленте.`)}">Передать</button>
 </form></details>` : "";
@@ -412,7 +414,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     </details>` : ""}
   </section>
   ${m.canEdit && d.archived_at ? archiveZone(d) : ""}
-  ${m.tasks ? VT.dealTasks(d, m) : ""}
+  ${m.tasks ? VT.dealTasks(d, {...m,canEdit:m.canTask}) : ""}
   ${feed(d, m)}
 </div>
 <div class="deal-side">
