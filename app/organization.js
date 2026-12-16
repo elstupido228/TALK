@@ -86,21 +86,38 @@ function organization(db, demo=false) {
   function change(u,f) {
     return atomic(()=>{
       const {permission:action,subject,op}=f;
-      if(op==="permission"){
+      if(op==="permissions"){
+        const changes=Object.keys(f).filter(k=>k.startsWith("right_"));
+        check(changes.length,"Выберите права для изменения.");
+        let count=0;
+        for(const field of changes){
+          const permission=field.slice(6);
+          check(Object.hasOwn(rights,permission) && ["yes","no","default"].includes(f[field]));
+          const previous=f["was_"+permission];
+          if(previous===f[field])continue;
+          const old=get("SELECT allowed FROM grants WHERE subject=? AND action=?",subject,permission);
+          check(previous===(old ? old.allowed?"yes":"no" : "default"),"Права уже изменены другим участником. Обновите страницу и проверьте настройки.");
+          change(u,{op:"permission",subject,permission,value:f[field]});
+          count++;
+        }
+        return count;
+      }else if(op==="permission"){
         check(Object.hasOwn(rights,action) && ["yes","no","default"].includes(f.value));
         const [type,key]=String(subject).split(":");
-        check(type==="role" ? Object.hasOwn(roles,key) : type==="staff" && get("SELECT id FROM staff WHERE id=?",+key));
+        check(subject===type+":"+key && (type==="role" ? Object.hasOwn(roles,key) : type==="staff" && key===String(+key) && get("SELECT id FROM staff WHERE id=?",+key)));
         check(action!=="manage" || type==="staff" || key==="admin","Управление правами делегируется персонально.");
         check(!(action==="manage" && (key==="admin" || +key===u.id)),"Нельзя изменить собственный административный доступ.");
         if(f.value==="default")run("DELETE FROM grants WHERE subject=? AND action=?",subject,action);
         else run("INSERT OR REPLACE INTO grants VALUES(?,?,?)",subject,action,+(f.value==="yes"));
       }else if(op==="unit"){
-        check(f.name?.trim() && (!f.parent || get("SELECT id FROM org_units WHERE id=?",+f.parent)));
+        check(f.name?.trim(),"Укажите название подразделения.");
+        check(!f.parent || f.parent==="0" || get("SELECT id FROM org_units WHERE id=?",+f.parent),"Выберите существующее подразделение.");
+        check(!get("SELECT id FROM org_units WHERE name=?",f.name.trim()),"Подразделение с таким названием уже есть. Укажите другое название.");
         run("INSERT INTO org_units(name,parent,branch) VALUES(?,?,?)",f.name.trim(),+f.parent||null,+(f.branch==="1"));
       }else if(op==="assign"){
         check(get("SELECT id FROM users WHERE id=? AND disabled=0",+f.employee));
         run("INSERT OR IGNORE INTO staff(id,unit) VALUES(?,?)",+f.employee,+f.unit);
-        assign(f);
+        assign({...f,end:f.end||"9999-12-31"});
       }else if(op==="end"){
         const a=get("SELECT * FROM assignments WHERE id=?",+f.assignment);
         check(a && a.employee!==u.id && a.end>=day());

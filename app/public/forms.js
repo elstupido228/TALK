@@ -31,6 +31,33 @@
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
 
   function init(root) {
+    const settings = root.querySelector(".ra-settings");
+    if (settings) {
+      const update = () => {
+        const changes = [...settings.querySelectorAll("input:checked, input[type=checkbox]")]
+          .filter(el => el.checked !== el.defaultChecked);
+        const count = changes.length;
+        settings.querySelector("[data-change-count]").textContent = count ? "Изменений: " + count : "";
+        for (const button of settings.querySelectorAll("button")) button.disabled = !count;
+        for (const row of settings.querySelectorAll(".ra-row")) {
+          row.classList.toggle("ra-changed", changes.some(x => row.contains(x)));
+        }
+        if (count) dirty.add(settings);
+        else dirty.delete(settings);
+      };
+      settings.addEventListener("change", update);
+      settings.addEventListener("reset", () => setTimeout(update));
+      update();
+    }
+    const filter = root.querySelector("[data-person-filter]");
+    filter?.addEventListener("input", () => {
+      const list = filter.parentElement;
+      for (const item of list.querySelectorAll("a")) {
+        item.hidden = !item.textContent.toLowerCase().includes(filter.value.trim().toLowerCase());
+      }
+      list.querySelector("[data-empty]").hidden = !!list.querySelector("a:not([hidden])");
+    });
+    root.querySelector(".ra-error")?.focus();
     const flash = document.cookie.match(/(?:^|; )flash=([^;]*)/);
     if (flash) { document.cookie = "flash=; Path=/; Max-Age=0; SameSite=Lax"; toast(decodeURIComponent(flash[1])); }
 
@@ -92,6 +119,7 @@
     if (f.method !== "post") { leaving = true; return setTimeout(busy); }
     e.preventDefault();
     if (f.getAttribute("aria-busy")) return;
+    if (f.closest(".ra") && !f.matches(".ra-settings") && dirty.size && !confirm("Выйти без сохранения прав?")) return;
     const body = new URLSearchParams(new FormData(f, b));
     busy();
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
@@ -104,6 +132,7 @@
       const doc = new DOMParser().parseFromString(await r.text(), "text/html");
       const main = doc.querySelector("main.page");
       if (!main) { restore(); return netError(f, "Не удалось разобрать ответ сервера. Повторите отправку."); }
+      dirty.delete(f);
       document.querySelector("main.page").replaceWith(main);
       document.title = doc.title;
       init(main);
@@ -118,6 +147,9 @@
   // «Отмена» (data-cancel): вернуть значения формы, забыть черновик, свернуть блок.
   // Кнопка data-open="<id>": раскрыть форму на этой же странице и поставить курсор в первое поле.
   document.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-role-open]");
+    if (opener) document.getElementById(opener.dataset.roleOpen)?.showModal();
+    if (e.target.closest("[data-role-close]")) e.target.closest("dialog").close();
     const c = e.target.closest("[data-cancel]");
     if (c?.form) {
       const f = c.form;

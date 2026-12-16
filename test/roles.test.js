@@ -176,11 +176,42 @@ test("Передача с двумя поручениями, отказ без �
   assert.equal((await send(args)).code,400);
 });
 
+test("Роли и права: пакетное сохранение, личные исключения и конфликт правок",async t=>{
+  const {login,org,query}=await setup(t,true);
+  const admin=await login();
+  const manager=org.active().find(a=>a.role==="manager");
+  const role="role:manager", person="staff:"+manager.employee;
+  const save=(subject,fields)=>admin("/roles",{op:"permissions",subject,...fields});
+  const toggles={right_edit:"no",was_edit:"default",right_tasks:"no",was_tasks:"default"};
+  const list=subject=>query("SELECT * FROM grants WHERE subject=? ORDER BY action",subject).map(g=>[g.action,g.allowed]);
+  assert.equal((await save(role,toggles)).code,303);
+  assert.deepEqual(list(role),[["edit",0],["tasks",0]]);
+  assert.equal((await save(role,{right_read:"no",was_read:"default",...toggles})).code,400);
+  assert.deepEqual(list(role),[["edit",0],["tasks",0]]);
+  const page=(await admin("/roles?subject="+person)).text;
+  assert.match(page,/По роли запрещено/);
+  assert.doesNotMatch(page,/Показать права/);
+  assert.equal((await save(person,{right_edit:"yes",was_edit:"default",right_tasks:"yes",was_tasks:"default"})).code,303);
+  assert.deepEqual(list(person),[["edit",1],["tasks",1]]);
+  assert.equal((await save(role,{right_edit:"default",was_edit:"no",right_manage:"yes",was_manage:"default"})).code,400);
+  assert.deepEqual(list(role),[["edit",0],["tasks",0]]);
+  assert.equal((await save(person,{right_edit:"default",was_edit:"yes"})).code,303);
+  assert.deepEqual(list(person),[["tasks",1]]);
+  assert.match((await admin("/roles?tab=matrix")).text,/Сравнение ролей/);
+  assert.doesNotMatch((await admin("/roles?tab=log")).text,/&quot;subject&quot;/);
+  await admin("/roles",{op:"view",assignment:manager.id});
+  assert.equal((await save(role,toggles)).code,403);
+  assert.doesNotMatch((await admin("/roles")).text,/ra-settings/);
+});
+
 test("Администратор назначает сотрудника, меняет его права и завершает назначение",async t=>{
   const {login,one}=await setup(t,false);
   const admin=await login("admin"),worker=await login("team");
   const save=f=>admin("/roles",f);
-  assert.equal((await save({op:"unit",name:"Север",branch:1})).code,303);
+  assert.equal((await save({op:"unit",name:"Север",parent:"0",branch:1})).code,303);
+  const duplicate=await save({op:"unit",name:"Север",parent:"0",branch:1});
+  assert.equal(duplicate.code,400);
+  assert.match(duplicate.text,/Подразделение с таким названием уже есть/);
   const unit=one("SELECT id FROM org_units").id;
   const employee=one("SELECT id FROM users WHERE role='team'").id;
   assert.equal((await save({op:"assign",employee,unit,role:"manager",scope:"own",start:"2020-01-01",end:"9999-12-31"})).code,303);

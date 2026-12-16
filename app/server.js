@@ -353,12 +353,23 @@ function createApp(db, opts = {}) {
         const f=await H.readForm(req);
         if(f.op==="view" ? !user.demo : !user.permits("manage"))return forbidden();
         try{
-          if(f.op==="view")org.switchView(user,token,f.assignment);
-          else org.change(user,f);
-          return H.redirect(res,f.op==="view"?"/":"/roles"+(f.subject?"?subject="+encodeURIComponent(f.subject):""));
+          if(f.op==="view"){
+            org.switchView(user,token,f.assignment);
+            return H.redirect(res,"/");
+          }
+          const count=org.change(user,f);
+          const to=f.subject ? "/roles?subject="+encodeURIComponent(f.subject) : "/roles?tab=org";
+          return done(res,to,({permissions:count ? "Права сохранены" : "Нет изменений",unit:"Подразделение добавлено",assign:"Назначение сохранено",end:"Назначение завершено"})[f.op] || "Права сохранены");
         }catch(e){
           if(!e.status && !String(e.code).includes("SQLITE"))throw e;
-          return H.send(res,400,V.errorPage(user,400,e.status?e.message:"Проверьте данные подразделения или назначения."));
+          const error=e.status?e.message:"Проверьте данные подразделения или назначения.";
+          if(["assign","unit","end","permissions"].includes(f.op)){
+            const retry=new URL("/roles",url);
+            if(f.subject)retry.searchParams.set("subject",f.subject);
+            else retry.searchParams.set("tab","org");
+            return H.send(res,400,require("./views-roles").rolesPage(user,org,retry,visibleDeals(user).filter(d=>user.unassigned(d)&&user.permits("transfer",d)),{error,form:f}));
+          }
+          return H.send(res,400,V.errorPage(user,400,error));
         }
       }
       if(!user.demo && !user.permits("manage") && !(user.limited && user.permits("transfer")))return forbidden();
