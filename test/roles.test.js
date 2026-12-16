@@ -81,6 +81,11 @@ test("Стенд, восемь ролей, изоляция сеансов, пе
     assert.ok(home.text.includes("Вернуть полный доступ"),role);
     const list=await a("/deals/list");
     assert.equal(list.code,200);
+    if(role==="sales"){
+      const ids=[...list.text.matchAll(/href="\/deals\/(\d+)"/g)].map(m=>Number(m[1]));
+      assert.ok(ids.length>0);
+      for(const id of ids)assert.ok(require("../app/deal-filter").PIPE.includes(one("SELECT stage FROM deals WHERE id=?",id).stage));
+    }
     const p=await a("/api/ews/portfolio");
     assert.equal(p.code,["director","monitor","spa"].includes(role)?200:403,role);
     if(["monitor","spa"].includes(role))assert.equal(JSON.parse(p.text).clients.length,1);

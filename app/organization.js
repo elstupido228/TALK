@@ -1,5 +1,6 @@
 const { createHash, randomUUID } = require("node:crypto");
 const { can } = require("./auth");
+const { PIPE } = require("./deal-filter");
 const roles = {
   manager: ["Клиентский менеджер", "own", "read edit tasks"],
   head: ["Руководитель подразделения", "unit", "read transfer tasks"],
@@ -126,6 +127,8 @@ function organization(db, demo=false) {
     const unitOf=d=>locations.get(d.id)||people.get(d.owner_id)?.unit;
     const chain=unit=>{const out=[];while(unit && units.has(unit) && !out.includes(unit)){out.push(unit);unit=units.get(unit).parent;}return out;};
     function inScope(a,d){
+      // Руководитель продаж видит в компании только воронку, включая отказы на её стадиях.
+      if(a.role==="sales" && d.stage && !PIPE.includes(d.stage))return false;
       if(a.scope==="company")return true;
       if(a.scope==="own")return d.owner_id===id;
       const root=a.scope==="branch"?chain(a.unit).find(k=>units.get(k).branch):a.unit;
@@ -156,7 +159,7 @@ function organization(db, demo=false) {
     u.taskVisible=(t,d)=>u.visible(d) && (!limited || t.assignee_id===id || assignments.some(a=>a.scope!=="own" && allow(a,"read") && inScope(a,d)));
     u.allPortfolio= !limited || assignments.some(a=>a.scope==="company" && allow(a,"read") && allow(a,"portfolio"));
     if(limited && !u.allPortfolio) {
-      u.codes=new Set(all("SELECT d.id,d.owner_id,c.client_code FROM deals d JOIN clients c ON c.id=d.client_id WHERE c.client_code IS NOT NULL").filter(d=>u.permits("portfolio",d)).map(d=>d.client_code));
+      u.codes=new Set(all("SELECT d.id,d.owner_id,d.stage,c.client_code FROM deals d JOIN clients c ON c.id=d.client_id WHERE c.client_code IS NOT NULL").filter(d=>u.permits("portfolio",d)).map(d=>d.client_code));
     }
     u.candidate=(uid,key)=>{
       const p=people.get(uid);
