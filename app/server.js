@@ -90,7 +90,15 @@ function createApp(db, opts = {}) {
   ews.setLookup((id) => byCode.get(id) || null);
   const tasks = createTasks(db, deals);
   // просроченные задачи: всего и у пользователя (плитка главной)
-  const lateTasks = (user) => { const late = openTasks(user).filter((t) => t.due < taskToday()); return { lateTasks: late.length, myLate: late.filter((t) => t.assignee_id === user.id).length }; };
+  // Одна выборка на запрос для меню, главной и страницы задач.
+  function inbox(u){
+    const today=taskToday();
+    const names=new Map(db.prepare("SELECT id,name FROM users").all().map(a=>[a.id,a.name]));
+    const workItems=work.queue(u,contracts.all(u),accessibleClient).map(t=>({...t,assignee_name:names.get(t.assignee_id)}));
+    const dealItems=openTasks(u).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))}));
+    const key=t=>t.due||today+"~";
+    return [...workItems,...dealItems].sort((a,b)=>key(a)<key(b)?-1:key(a)>key(b)?1:0);
+  }
   // документы сделок — рядом с базой (DATA_DIR/files); в тестах — отдельный каталог (opts.filesDir)
   const files = createFiles(db, deals, opts.filesDir || path.join(process.env.DATA_DIR || path.join(__dirname, "..", "data"), "files"));
   // исполнители задач — те, кто может вести сделки
@@ -135,8 +143,10 @@ function createApp(db, opts = {}) {
     const keyRate = connectors.peek("cbr", "key-rate", {}) || (await Promise.race([fresh, new Promise((r) => setTimeout(() => r(null), 1500))]));
     const registered=contracts.all(user);
     const lateContracts=registered.map(c=>ledger.read(c,undefined,true)).filter(l=>l.overdue);
-    const queue=work.queue(user,registered,accessibleClient);
-    return {queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), canEdit: can(user, "deals.edit"), myTasks: openTasks(user).filter((t) => t.assignee_id === user.id), ...lateTasks(user) };
+    const team=user.full||["head","sales","director","admin"].some(user.hasRole);
+    const late=user.inbox.filter(t=>t.due&&t.due<taskToday());
+    const queue=user.inbox.filter(t=>team||t.assignee_id===user.id);
+    return {queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), canEdit: can(user, "deals.edit"), team,lateTasks:late.length,myLate:late.filter(t=>t.assignee_id===user.id).length };
   }
 
   // Поля сделки из формы (запуск и правка). Ошибка — {status: 400, field}
@@ -281,7 +291,7 @@ function createApp(db, opts = {}) {
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
     "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { queue:work.queue(u,contracts.all(u),accessibleClient),tasks: openTasks(u), done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tasks:u.inbox, done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))})), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],
@@ -345,7 +355,9 @@ function createApp(db, opts = {}) {
       const visible=user.visible;
       user.visible=d=>visible(d)||work.requested(user,d);
       user.datasetOwner=user.viewRole ? [user.actorId,user.id,user.viewRole].join("/") : user.id;
-      user.tasksDue=user.limited?openTasks(user).filter(t=>t.assignee_id===user.id && t.due<=taskToday()).length:tasks.dueCount(user.id);
+      let inboxCache;
+      Object.defineProperty(user,"inbox",{get:()=>inboxCache??=inbox(user)});
+      Object.defineProperty(user,"tasksDue",{get:()=>user.inbox.filter(t=>t.assignee_id===user.id&&t.due&&t.due<=taskToday()).length});
     }
 
 

@@ -460,3 +460,28 @@ test("Границы очереди по договору и задача кли
   assert.equal((await post("complete",1,1)).code,303);
   assert.doesNotMatch((await req("/tasks")).text,/Сверка адреса/);
 });
+
+test("Единая очередь — сроки клиента и сделки, договор без срока и изоляция ролей",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const {today,addDays}=require("../app/tasks");
+  const uid=one("select employee from assignments where id=1").employee;
+  db.prepare("INSERT INTO tasks(deal_id,text,due,assignee_id,created_by,created_at) VALUES(5,?,?,?,?,?)").run("Согласовать условия",today(),uid,uid,Date.now());
+  db.prepare("INSERT INTO work_events(client_id,kind,note,due,actor,employee,owner,at,token) VALUES(4,'task',?,?,?,?,?,?,?)").run("Уточнить адрес выдачи",addDays(today(),-1),uid,uid,uid,Date.now(),"test01");
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  await view(1);
+  for(const path of ["/","/tasks"]){
+    const html=(await req(path)).text;
+    assert.match(html,/class="sh-badge"[^>]*>2</);
+    assert.ok(html.indexOf("Уточнить адрес выдачи")<html.indexOf("Согласовать условия"));
+    assert.equal(html.split("Связаться с клиентом").length,2);
+    assert.match(html,/Без срока/);
+    assert.doesNotMatch(html,/ДЕМО-101/);
+  }
+  assert.match((await req("/")).text,/Просроченные задачи<\/span><b>1/);
+  await view(2);
+  assert.doesNotMatch((await req("/tasks")).text,/Уточнить адрес выдачи/);
+  assert.match((await req("/tasks?all=1")).text,/Уточнить адрес выдачи/);
+  await view(6);
+  assert.doesNotMatch((await req("/tasks?all=1")).text,/Уточнить адрес выдачи|Согласовать условия/);
+});

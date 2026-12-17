@@ -605,3 +605,16 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
   .deal-grid .kv,.kv { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
   .kv dd { margin-bottom:8px }
 }
+
+.unified .todo-list li.todo { align-items:center }
+.unified .work-link { text-decoration:none; min-height:44px; display:grid; overflow-wrap:anywhere; align-content:center; font-weight:600 }
+.unified .work-link:hover { text-decoration:underline }
+.unified .work-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.unified .work-link span { font-size:14px; font-weight:400; color:var(--muted) }
+.unified .due,.unified .small { font-size:14px }
+.unified .todo-list button { min-height:44px; font-size:14px }
+.unified .todo-list .done-btn { background:var(--card); color:var(--accent); border-color:var(--line) }
+@media(max-width:560px){
+  .unified .todo-list li.todo {gap:2px}
+  .unified .ttext a {display:inline-flex; align-items:center; min-height:44px}
+}

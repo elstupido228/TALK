@@ -28,12 +28,4 @@ function panel(s){
     ${s.events.map(e=>`<div class="svc-log"><b>${titles[e.kind]}</b> ${e.amount?money(e.amount):""} ${e.due?"до "+date(e.due):""} ${esc(e.note)}
     <div class="muted">${esc(e.name||"Сотрудник")}${e.recipient&&e.owner!==e.employee?" → "+esc(e.recipient):""} · ${new Date(e.at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})}</div></div>`).join("")}</section>`;
 }
-function queuePanel(list,user,home=false){
-  const shortcuts={admin:["/roles","Роли и права"],analyst:["/deals/list","Заявки на оценку"],monitor:["/contracts?status=late","Договоры с просрочкой"],spa:["/contracts","Договоры СПА"],head:["/tasks?all=1","Задачи подразделения"],sales:["/deals/list?set=pipe","Активные продажи"],director:["/contracts","Портфель договоров"]};
-  const link=home&&shortcuts[user.viewRole];
-  if(!link&&!list.length)return "";
-  return `<section class="panel wide svc"><div class="ct-head"><h2>В работе · ${list.length}</h2>${link?`<a class="btn" href="${link[0]}">${link[1]}</a>`:""}</div>
-    ${(home?list.slice(0,5):list).map(x=>`<a class="ct-row" href="${x.href}"><span>${esc(x.label)}</span><b>${esc(x.text)}${x.due?" · до "+date(x.due):""}</b></a>`).join("")}
-    ${home&&list.length>5?'<a class="btn" href="/tasks?all=1">Открыть всю очередь</a>':""}</section>`;
-}
-module.exports={panel,queuePanel};
+module.exports={panel};

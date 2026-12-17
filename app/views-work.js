@@ -65,14 +65,13 @@ function dashboardPage(user, m) {
     active: "home",
     body: `<div class="head-row"><h1>Главная</h1>${m.canEdit ? '<button type="button" class="btn primary" data-open="new">Создать сделку</button>' : ""}</div>
 ${m.canEdit ? `<details class="panel launch-panel" id="new"${m.form ? " open" : ""}><summary><h2>Новая сделка</h2></summary>${newDealForm(m.form)}</details>` : ""}
-${require("./views-service").queuePanel(m.queue,user,true)}
-${(m.canEdit&&!m.queue.length) || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) : ""}
+${VT.myTasksPanel(m.queue,user,m.team,m.canEdit)}
 <h2 class="tiles-title">Сделки портала</h2>
 <div class="tiles4 tiles6">
   ${tile("В работе до выдачи", pipe.length, `${mln(sum(pipe))} · заявка — договор`, "/deals/list?set=pipe")}
   ${tile("Заключено за месяц", won.length, `${won.length ? `${mln(sum(won))} · ` : ""}по дате подписи с 1 по ${today}`, "/deals/list?set=contract")}
   ${tile(`Дольше ${DF.STUCK_DAYS} дней на стадии`, stuck.length, "до выдачи; самые долгие — первыми", "/deals/list?set=stuck&sort=days")}
-  ${tile("Просроченные задачи", m.lateTasks ?? 0, `по всем сделкам${m.myLate ? ` · мои: ${m.myLate}` : ""}`, "/tasks?all=1")}
+  ${tile("Просроченные задачи", m.lateTasks ?? 0, `по всем доступным задачам${m.myLate ? ` · мои: ${m.myLate}` : ""}`, "/tasks?all=1")}
   ${tile("В мониторинге", mon.length, `сделок · ${mln(sum(mon))}`, "/deals/list?stage=monitoring")}
   ${tile("В просрочке", m.lateContracts.length, `договоров · ${esc(m.debt)}`, "/contracts?status=late")}
 </div>

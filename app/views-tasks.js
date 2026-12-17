@@ -44,34 +44,40 @@ function dealTasks(d, m) {
 </section>`;
 }
 
-// «Мои задачи» на главной: просроченные и на сегодня — сверху. tasks — открытые задачи пользователя.
-function myTasksPanel(tasks, canEdit) {
-  const late = tasks.filter((t) => status(t) === "overdue").length, now = tasks.filter((t) => status(t) === "today").length;
-  return `<section class="panel wide my-tasks">
-  <h2>Мои задачи по сделкам <span class="muted small">${late ? `<b class="overdue-n">просрочено: ${late}</b> · ` : ""}на сегодня: ${now} · всего открыто: ${tasks.length}</span></h2>
-  ${tasks.length ? `<ul class="todo-list">${tasks.slice(0, 6).map((t) => taskItem(t, { canEdit, back: "/", showDeal: true })).join("")}</ul>` : `<p class="muted">По сделкам открытых задач нет. Задачи ставятся в карточке сделки или вместе с комментарием о звонке.</p>`}
-  <p><a class="btn" href="/tasks">Все задачи →</a></p>
-</section>`;
+function item(t,back){
+  if(t.done_at)return taskItem(t,{canEdit:t.canToggle,back,showDeal:true});
+  if(t.deal_id)t={...t,href:"/deals/"+t.deal_id+"#tasks",label:t.deal_title};
+  const label=t.href.startsWith("/clients/")?"Клиент":t.href.startsWith("/contracts/")?"Договор":"Сделка";
+  return `<li class="todo ${t.due?status(t):"undated"}">${t.due?dueBadge(t):'<span class="due">Без срока</span>'}
+    <a class="work-link" href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span></a>
+    ${t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
+}
+function myTasksPanel(list,user,team,canEdit){
+  const shortcuts={admin:["/roles","Роли и права"],analyst:["/deals/list","Заявки на оценку"],monitor:["/contracts?status=late","Договоры с просрочкой"],spa:["/contracts","Договоры СПА"],head:["/tasks?all=1","Задачи подразделения"],sales:["/deals/list?set=pipe","Активные продажи"],director:["/contracts","Портфель договоров"]};
+  const link=shortcuts[user.viewRole],href=team?"/tasks?all=1":"/tasks";
+  if(!list.length&&!link&&!canEdit)return "";
+  return `<section class="panel wide my-tasks unified">
+    <div class="ct-head"><h2>${team?"Задачи сотрудников":"Мои задачи"} · ${list.length}</h2>
+    <a class="btn" href="${href}">Все задачи →</a></div>
+    ${list.length?`<ul class="todo-list">${list.slice(0,5).map(t=>item(t,"/")).join("")}</ul>`:'<p class="muted">Открытых задач нет.</p>'}
+    ${link&&link[0]!==href?`<a class="btn" href="${link[0]}">${link[1]}</a>`:""}</section>`;
 }
 
-// Страница «Задачи». m: {tasks, done, mine, canEdit, userId}
-function tasksPage(user, m) {
-  const list = m.mine ? m.tasks.filter((t) => t.assignee_id === m.userId) : m.tasks;
-  const group = (title, ts, empty) => `<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2>${ts.length ? `<ul class="todo-list">${ts.map((t) => taskItem(t, { canEdit: m.canEdit, back: `/tasks${m.mine ? "" : "?all=1"}`, showDeal: true })).join("")}</ul>` : `<p class="muted">${empty}</p>`}</section>`;
-  return layout({
-    title: "Задачи",
-    user,
-    active: "tasks",
-    body: `<h1>Задачи</h1>
-<p class="seg-links"><a href="/tasks"${m.mine ? ' aria-current="page"' : ""}>Мои</a><a href="/tasks?all=1"${m.mine ? "" : ' aria-current="page"'}>Все</a></p>
-<div class="dash">
-${require("./views-service").queuePanel(m.queue.filter(x=>!m.mine||x.assignee_id===m.userId),user)}
-${group("Просрочено", list.filter((t) => status(t) === "overdue"), "Просроченных задач нет.")}
-${group("Сегодня", list.filter((t) => status(t) === "today"), "На сегодня задач нет.")}
-${group("Дальше", list.filter((t) => ["soon", "later"].includes(status(t))), "Задач на будущие дни нет.")}
-${m.done.length ? `<details class="panel wide tasks-done"><summary><h2>Недавно выполненные</h2></summary><ul class="todo-list">${(m.mine ? m.done.filter((t) => t.assignee_id === m.userId) : m.done).map((t) => taskItem(t, { canEdit: m.canEdit, back: "/tasks", showDeal: true })).join("")}</ul></details>` : ""}
-</div>`,
-  });
+function tasksPage(user,m){
+  const back=m.mine?"/tasks":"/tasks?all=1";
+  const list=m.tasks.filter(t=>!m.mine||t.assignee_id===user.id);
+  const done=m.done.filter(t=>!m.mine||t.assignee_id===user.id);
+  const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
+  return layout({title:"Задачи",user,active:"tasks",body:`<h1>Задачи</h1>
+<p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
+<div class="dash unified">
+${list.length?"":'<p class="panel wide">Открытых задач нет.</p>'}
+${group("Просрочено",list.filter(t=>t.due&&status(t)==="overdue"))}
+${group("Сегодня",list.filter(t=>t.due&&status(t)==="today"))}
+${group("Без срока",list.filter(t=>!t.due))}
+${group("Дальше",list.filter(t=>t.due&&["soon","later"].includes(status(t))))}
+${done.length?`<details class="panel wide tasks-done"><summary><h2>Выполненные по сделкам</h2></summary><ul class="todo-list">${done.map(t=>item(t,back)).join("")}</ul></details>`:""}
+</div>`});
 }
 
 // отметка на карточке канбана: ближайшая открытая задача

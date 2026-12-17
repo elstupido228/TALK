@@ -406,7 +406,7 @@ test("задачи: постановка в сделке и вместе с ко
   assert.match(decodeURIComponent(r.headers.get("set-cookie")), /задача «Следующий контакт» — на/);
   html = (await get("/", team))[1];
   assert.match(html, /<h2>Мои задачи/);
-  assert.match(html, /Отправить КП <span class="muted small">· <a href="\/deals\/\d+">ООО «Задачи»<\/a>/);
+  assert.match(html, /href="\/deals\/\d+#tasks">Отправить КП<span>Сделка · ООО «Задачи»/);
   assert.match(html, /<b class="sh-badge" title="Задачи: просрочено и на сегодня">\d+<\/b>/);
   assert.match((await get("/deals", team))[1], /class="small ktask today">Задача на сегодня: Отправить КП/);
   // выполнить — с возвратом туда, откуда пришли
