@@ -47,6 +47,44 @@
 .pay .ct-form p { margin:0 }
 .pay .ct-form button { justify-self:start }
 .ct strong { font-size:1.25rem }
+.client-actions { margin:16px 0; align-items:flex-start }
+.client-launch { min-width:0; max-width:100% }
+.client-launch[open] { flex:1 0 100%; padding:12px 0; border-block:1px solid var(--line) }
+.client-launch summary.btn { min-height:44px; cursor:pointer; display:list-item; list-style-position:inside }
+.client-launch[open] summary.btn { background:none; color:var(--accent); padding-left:0; border-color:transparent }
+.client-launch .launch { grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); margin-top:8px; overflow-wrap:anywhere }
+.client-launch .launch :is(.wide,.form-actions) { grid-column:1/-1; padding-top:0 }
+.client-launch .launch :is(input,select,button),.client-actions .btn { font-size:16px; min-height:44px }
+.client-launch .launch label { min-width:0 }
+.client-launch .launch .wide,.client-launch .launch .dups { overflow-wrap:anywhere; min-width:0 }
+.client-launch .launch :is(input,select) { border-color:var(--muted) }
+.client-launch summary.btn:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+.client-launch .dups a { display:flex; align-items:center; min-height:44px }
+.registry form { display:flex; gap:12px; align-items:end; flex-wrap:wrap }
+.registry label { display:grid; gap:4px; min-width:0; font-size:14px; flex:1 1 175px }
+.registry label:first-child { flex-grow:2 }
+.registry :is(input,select) { width:100%; min-width:0; font:inherit; font-size:16px; color:var(--text); background:var(--card); padding:8px; border:1px solid var(--muted); border-radius:8px }
+.registry :is(input,select,.btn) { min-height:44px }
+.reg-list.panel { padding-block:0 }
+.reg-line { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr)); gap:12px; align-items:center; text-decoration:none; padding:14px 0; color:var(--muted); font-size:14px; overflow-wrap:anywhere }
+.reg-line+.reg-line { border-top:1px solid var(--line) }
+.reg-line>span+span { text-align:right }
+.reg-line strong { display:block; font-size:16px; color:var(--text); font-weight:500; font-variant-numeric:tabular-nums }
+.reg-line b { color:var(--accent); text-decoration:underline; text-underline-offset:3px }
+.reg-line:hover { background:var(--accent-bg); color:var(--text) }
+.reg-line .reg-long { color:var(--error) }
+.reg-line .reg-work { color:var(--target) }
+.reg-label { display:none }
+@media(max-width:720px) {
+  .reg-title { display:none }
+  .reg-line { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px }
+  .reg-line>span:first-child { grid-column:1/-1 }
+  .reg-line>span:nth-child(2) { text-align:left }
+  .reg-line strong { font-size:15px }
+  .reg-label { display:block }
+  .reg-title+.reg-line { border:0 }
+  .registry form .btn { flex:auto }
+}
 .ct :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
 @media (prefers-color-scheme: dark) {
   :root {

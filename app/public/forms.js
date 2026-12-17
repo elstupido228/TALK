@@ -155,6 +155,21 @@
     const c = e.target.closest("[data-cancel]");
     if (c?.form) {
       const f = c.form;
+      if(f.closest(".client-launch")){
+        if(dirty.has(f) && !confirm("Отменить ввод данных сделки?"))return;
+        const box=f.closest("details");
+        forget(f);
+        f.querySelectorAll(".ferr,.dups,.error,.draft-note,.net-error").forEach(x=>x.remove());
+        f.querySelectorAll("[aria-invalid]").forEach(x=>{
+          x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby");
+        });
+        f.elements.amount.value="";
+        f.elements.asset.selectedIndex=0;
+        const submit=f.querySelector("[type=submit]");
+        submit.removeAttribute("name");submit.textContent="Создать сделку";
+        box.open=false;box.querySelector("summary").focus();
+        return;
+      }
       f.reset(); forget(f);
       f.querySelectorAll(".draft-note, .net-error").forEach((x) => x.remove());
       const d = f.closest("details"); if (d) d.open = false;

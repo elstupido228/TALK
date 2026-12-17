@@ -66,23 +66,28 @@ function paymentsStore(db,model) {
       return {version:version+1,repeat:false};
     } catch(e){db.exec("ROLLBACK");throw e;}
   }
-  function read(row,day=today()){
+  function read(row,day=today(),summary=false){
     const current=latest.get(row.id);
     if(!current)return {version:0,day,schedule:[],payments:[]};
     const {schedule,payments}=JSON.parse(current.body);
+    const time=F.dnum(day);
+    let sum=0,paid=0,due=0,oldest;
+    for(const p of payments)if(p.date<=day)paid+=p.amount;
+    for(const x of schedule){
+      sum+=x.amount;
+      if(x.due<day){
+        due=sum;
+        if(!oldest && sum>paid)oldest=x.due;
+      }
+    }
+    const totals={version:current.version,day,total:sum,paid,overdue:Math.max(0,due-paid),balance:Math.max(0,sum-paid),dpd:oldest?time-F.dnum(oldest):0};
+    if(summary)return totals;
     const rub=x=>({...x,contract:row.id,amount:x.amount/100});
     const idx=F.prepare({today:day,clients:[{client:row.client_id,since:row.signed}],
       contracts:[{client:row.client_id,contract:row.id,date:row.signed}],
       schedule:schedule.map(rub),payments:payments.map(rub),events:[],reports:[]});
-    const cl=idx.clients.get(row.client_id), time=F.dnum(day), f=F.features(idx,cl,time);
-    const total=schedule.reduce((s,x)=>s+x.amount,0);
-    const paid=payments.reduce((s,x)=>s+(x.date<=day?x.amount:0),0);
-    const due=schedule.reduce((s,x)=>s+(x.due<day?x.amount:0),0);
-    const overdue=Math.max(0,due-paid);
-    let accumulated=0;
-    const oldest=schedule.find(x=>x.due<day && (accumulated+=x.amount)>paid);
-    return {version:current.version,day,schedule,payments,total,paid,overdue,balance:Math.max(0,total-paid),
-      dpd:oldest?time-F.dnum(oldest.due):0,ewsDpd:F.contractDpd(cl.contracts[0],time),
+    const cl=idx.clients.get(row.client_id), f=F.features(idx,cl,time);
+    return {...totals,schedule,payments,ewsDpd:F.contractDpd(cl.contracts[0],time),
       score:f?F.score(model,f).score:null};
   }
   return {read,save};

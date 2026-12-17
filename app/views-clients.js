@@ -8,8 +8,27 @@ const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
 const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
 const stageTitle = (d) => (d.archived_at ? "Архив" : d.signed ? "Подписан" : d.stage==="contract" && !d.outcome ? "Проверить подпись" : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
 const SOURCE = { manual: "наименование введено вручную", dadata: "наименование из DaData", placeholder: "наименование временное — DaData ещё не ответила" };
-// новая сделка для клиента: форма на главной с подставленными ИНН и наименованием
-const newDealHref = (c) => `/?${new URLSearchParams({ ...(c.inn ? { inn: c.inn } : {}), client_name: c.name })}#new`;
+function clientLaunch(c,form={}) {
+  const {values:v={},errors={},dups=[]}=form;
+  const error=k=>errors[k]?`<span class="ferr" id="nd-${k}-error">${esc(errors[k])}</span>`:"";
+  const invalid=k=>errors[k]?`aria-invalid="true" aria-describedby="nd-${k}-error"`:"";
+  const token=/^[\w-]{16,40}$/.test(v.once||"")?v.once:require("node:crypto").randomUUID();
+  return `<details class="client-launch" ${form.values?"open":""}>
+    <summary class="btn primary">Создать сделку для клиента</summary>
+    <form class="launch" action="/clients/${c.id}/deals" method="post" data-draft>
+      <input type="hidden" name="once" value="${token}">
+      <div class="wide"><b>${esc(c.name)}</b>${c.inn?" · ИНН "+esc(c.inn):""}</div>
+      <label class="f">Предмет лизинга<select name="asset" ${invalid("asset")}><option value="">Не выбран</option>
+        ${require("./views-work").ASSETS.map(a=>`<option ${v.asset===a?"selected":""}>${esc(a)}</option>`).join("")}</select>${error("asset")}</label>
+      <label class="f">Сумма, млн ₽<input name="amount" inputmode="decimal" value="${esc(v.amount||"")}" ${invalid("amount")}>${error("amount")}</label>
+      ${dups.length?`<div class="dups" role="alert">У клиента есть сделки в работе. Откройте существующую или подтвердите новую.
+        ${dups.map(d=>`<a href="/deals/${d.id}">Сделка №${d.id} · ${esc(d.asset||d.title)}</a>`).join("")}</div>`:
+        form.error && !errors.amount && !errors.asset?`<p class="error wide" role="alert">${esc(form.error)}</p>`:""}
+      <div class="form-actions"><button type="submit" data-busy-text="Создаю…"${dups.length?' name="dup_ok" value="1"':""}>${dups.length?"Создать ещё одну":"Создать сделку"}</button>
+        <button type="button" class="cancel" data-cancel>Отмена</button></div>
+    </form>
+  </details>`;
+}
 
 // m: {clients: [{...client, deals}], q, canEdit}
 function clientsPage(user, m) {
@@ -56,7 +75,7 @@ function clientPage(user, m) {
     <h2>Клиент</h2>
     <dl class="kv"><dt>Контактное лицо</dt><dd>${esc(c.contact_name || "—")}</dd><dt>Телефон</dt><dd>${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "—"}</dd><dt>Email</dt><dd>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</dd>${c.note ? `<dt>Примечание</dt><dd>${esc(c.note)}</dd>` : ""}</dl>
     ${partyInfo(c, m.party)}
-    <p class="actions">${m.canEdit ? `<a class="btn primary" href="${esc(newDealHref(c))}">Создать сделку для клиента</a>` : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</p>
+    <div class="actions client-actions">${m.canEdit ? clientLaunch(c,m.launch) : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</div>
   ${m.canEdit ? `<details class="edit client-edit"${m.form ? " open" : ""}><summary><h3>Изменить контакты и примечание</h3></summary>
 <form method="post" action="/clients/${c.id}/edit" class="eform" data-draft>
   ${field("name", "Наименование")}
@@ -79,4 +98,4 @@ function clientPage(user, m) {
   });
 }
 
-module.exports = { clientsPage, clientPage, newDealHref };
+module.exports = { clientsPage, clientPage };

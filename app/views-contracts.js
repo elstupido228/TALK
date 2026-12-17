@@ -18,8 +18,8 @@ function page(user,c,m) {
   const {row,items,deal,options=[],values:v={},error}=m;
   const title=row?"Договор № "+row.number:"Регистрация договора";
   const back=`/clients/${c.id}#contracts`;
-  return layout({title,user,active:"clients",body:`<div class="ct ct-page">
-    <a class="ct-back" href="${back}">← Договоры клиента</a>
+  return layout({title,user,active:row?"contracts":"clients",body:`<div class="ct ct-page">
+    ${row?'<a class="ct-back" href="/contracts">← Договоры</a> · ':""}<a class="ct-back" href="${back}">${row?"Карточка клиента":"← Договоры клиента"}</a>
     <h1>${esc(title)}</h1>
     <p>${esc(c.name)}${c.inn?" · ИНН "+esc(c.inn):""}</p>
     ${row ? `<section class="panel">
@@ -45,4 +45,35 @@ function page(user,c,m) {
     </form>`}
   </div>`});
 }
-module.exports={summary,page};
+module.exports={summary,page,registerPage};
+
+function registerPage(user,contracts,ledger,params){
+  const q=(params.get("q")||"").trim().slice(0,120), term=q.toLowerCase();
+  const filters=new Map([["all","Все договоры"],["ok","Без просрочки"],["late","С просрочкой"],["short","1–3 дня"],["work","4–29 дней"],["long","30 дней и более"],["empty","Без графика"]]);
+  const filter=filters.has(params.get("status"))?params.get("status"):"all";
+  const rows=[];
+  for(const c of contracts){
+    if(![c.name,c.inn,c.number].some(s=>s?.toLowerCase().includes(term)))continue;
+    const l=ledger.read(c,undefined,true);
+    const group=!l.version?"empty":!l.dpd?"ok":l.dpd<=3?"short":l.dpd<30?"work":"long";
+    if(filter==="all"||filter===group||(filter==="late"&&l.dpd>0))rows.push({c,l,group});
+  }
+  rows.sort((a,b)=>(b.l.dpd||0)-(a.l.dpd||0));
+  return layout({title:"Договоры",active:"contracts",user,body:`<div class="registry">
+    <h1>Договоры</h1>
+    <form method="get" action="/contracts" role="search">
+      <label>Номер, клиент или ИНН<input type="search" name="q" maxlength="120" value="${esc(q)}"></label>
+      <label>Просрочка<select name="status">${Array.from(filters,([id,title])=>`<option value="${id}" ${filter===id?"selected":""}>${title}</option>`).join("")}</select></label>
+      <button class="btn primary">Найти</button>${q||filter!=="all"?'<a class="btn" href="/contracts">Сбросить</a>':""}
+    </form>
+    ${rows.length?`<p>Договоров · <b>${rows.length}</b> &nbsp; С просрочкой · <b>${rows.filter(x=>x.l.dpd).length}</b></p>
+    <div class="panel reg-list">
+      <div class="reg-line reg-title" aria-hidden="true"><span>Договор и клиент</span><span>Остаток</span><span>Просрочка</span></div>
+      ${rows.map(({c,l,group})=>`<a class="reg-line" href="/contracts/${c.id}">
+        <span><b>№ ${esc(c.number)}</b> · ${date(c.signed)}<strong>${esc(c.name)}</strong>${c.inn?"ИНН "+esc(c.inn):""}</span>
+        <span><span class="reg-label">Остаток</span><strong>${l.version?money(l.balance):"—"}</strong></span>
+        <span><span class="reg-label">Просрочка</span>${l.dpd?`<strong class="reg-${group}">${money(l.overdue)}</strong>${l.dpd} дн.`:filters.get(group)}</span></a>`).join("")}
+    </div>`:`<p class="panel">${contracts.length?"Нет договоров по этим условиям. Измените поиск или сбросьте фильтр.":"Доступных договоров пока нет."}</p>`}
+    ${user.permits("edit")?'<a class="ct-back" href="/clients">Выбрать клиента для регистрации договора</a>':""}
+  </div>`});
+}

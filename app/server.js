@@ -215,19 +215,19 @@ function createApp(db, opts = {}) {
     return { deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: editors(user), user, files: files.byDeal(deal.id) };
   }
 
-  async function launchDeal(user, f) {
+  async function launchDeal(user, f, selected) {
     const v = dealFields(f, { launch: true });
     // по этому ИНН уже есть сделки в работе — новая создаётся только после явного подтверждения
     // (без ИНН — у клиента с тем же наименованием)
-    const known = v.inn ? clients.byInn(v.inn) : v.client.name ? clients.list(v.client.name).find((c) => !c.inn && norm(c.name) === norm(v.client.name)) : null;
+    const known = selected || (v.inn ? clients.byInn(v.inn) : v.client.name ? clients.list(v.client.name).find((c) => !c.inn && norm(c.name) === norm(v.client.name)) : null);
     if(known && !accessibleClient(user,known,true))throw Object.assign(new Error("Клиент недоступен для изменения."),{status:403});
-    const dups = f.dup_ok !== "1" ? visibleDeals(user).filter((d) => !d.outcome && ((v.inn && d.inn === v.inn) || (known && d.client_id === known.id))) : [];
+    const dups = f.dup_ok !== "1" ? visibleDeals(user).filter((d) => !d.outcome && (!selected || (!d.archived_at && !contracts.byDeal(d.id))) && ((v.inn && d.inn === v.inn) || (known && d.client_id === known.id))) : [];
     if (dups.length) throw Object.assign(new Error(v.inn ? "По этому ИНН уже есть сделки в работе." : "У клиента с таким наименованием уже есть сделки в работе."), { status: 409, dups, byInn: !!v.inn });
     let sum = { title: null, cls: null, note: v.inn ? null : "ИНН ещё не указан" };
     if (v.inn) sum = checkSummary(v.inn, await checkClient(user, v.inn));
     // наименование: введённое пользователем > DaData > временное «ИНН …»
     const fromSource = v.inn && sum.ok && sum.title !== `ИНН ${v.inn}` ? sum.title : null;
-    let client = clients.ensure({ inn: v.inn, name: v.client.name || fromSource || (v.inn ? `ИНН ${v.inn}` : null), source: v.client.name ? "manual" : fromSource ? "dadata" : "placeholder", contact_name: v.client.contact_name, phone: v.client.phone });
+    let client = selected || clients.ensure({ inn: v.inn, name: v.client.name || fromSource || (v.inn ? `ИНН ${v.inn}` : null), source: v.client.name ? "manual" : fromSource ? "dadata" : "placeholder", contact_name: v.client.contact_name, phone: v.client.phone });
     if (client && fromSource) client = clients.nameFromSource(client.id, fromSource);
     const title = client ? client.name : `Без клиента${v.asset ? ` · ${v.asset}` : ""}`;
     return deals.create({ ...v, title, client_id: client?.id ?? null, cls: sum.cls, note: sum.note, userId: user.id });
@@ -263,7 +263,8 @@ function createApp(db, opts = {}) {
 
   // Страницы для вошедших: [путь, право, рендер]
   const PAGES = {
-    // /?inn=…&client_name=… — форма новой сделки с подставленным клиентом (из карточки клиента)
+    "/contracts": ["pages.view",(u,url)=>contractView.registerPage(u,contracts.all(u),ledger,url.searchParams)],
+    // Сохранена совместимость со старыми ссылками на главную.
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
     "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); return VC.clientsPage(u, { q, canEdit: can(u, "deals.edit"), clients: clientsFor(u,q).map((c) => ({ ...c, deals: clientDeals(u,c) })) }); }],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
@@ -492,16 +493,29 @@ function createApp(db, opts = {}) {
     }
 
     // Сделки: создание (форма с дашборда), смена стадии (форма карточки), карточка
-    if (p === "/deals" && req.method === "POST") {
+    const fromClient=p.match(/^\/clients\/(\d+)\/deals$/);
+    if ((p === "/deals" || fromClient) && req.method === "POST") {
       if (!user) return H.redirect(res, "/login");
       if (!can(user, "deals.edit")) return H.send(res, 403, V.errorPage(user, 403, "Создавать сделки могут администратор, команда проекта и ТАЛК."));
-      const f = await H.readForm(req);
+      let f = await H.readForm(req);
+      const selected=fromClient && clients.get(+fromClient[1]);
+      if(fromClient){
+        if(!accessibleClient(user,selected,true))return forbidden();
+        f={once:f.once,asset:f.asset,amount:f.amount,dup_ok:f.dup_ok,inn:selected.inn,client_name:selected.name};
+      }
       try {
-        const r = await once(f.once ? user.id+'-'+f.once : '', () => launchDeal(user, f));
+        const scope=selected?"-client-"+selected.id:"";
+        const r = await once(f.once ? user.id+scope+'-'+f.once : '', () => launchDeal(user, f, selected));
         const id = r.id ?? r;
         return done(res, `/deals/${id}`, r.repeated ? "Эта сделка уже создана — повторная отправка формы не создала дубль." : `Сделка создана: «${deals.get(id).title}»`);
       } catch (e) {
         if (!e.status) throw e;
+        if(selected){
+          if(e.status===403)return forbidden();
+          return H.send(res,e.status,VC.clientPage(user,{client:selected,...contractModel(user,selected),
+            deals:clientDeals(user,selected),canEdit:true,party:selected.inn?(await checkClient(user,selected.inn)).party:null,
+            launch:{values:f,errors:e.errors,error:e.message,dups:e.dups}}));
+        }
         // ошибка ввода — у полей формы на дашборде, введённые значения сохраняются
         return H.send(res, e.status, W.dashboardPage(user, { ...(await homeModel(user)), form: { values: f, errors: e.errors, error: e.errors ? null : e.message, dups: e.dups, byInn: e.byInn } }));
       }

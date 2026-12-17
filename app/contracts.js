@@ -81,6 +81,7 @@ function registerStore(db) {
       return {id:cid,repeat:false};
     } catch(e) { db.exec("ROLLBACK"); throw e; }
   }
-  return {register,list,visible,items,byDeal,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
+  const all=u=>db.prepare("SELECT t.*,c.name,c.inn FROM contracts t JOIN clients c ON c.id=t.client_id ORDER BY signed DESC,t.id DESC").all().filter(t=>visible(u,t));
+  return {register,list,visible,items,byDeal,all,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
 }
 module.exports={registerStore};

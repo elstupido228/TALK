@@ -29,6 +29,50 @@ async function setup(t,demo){
   return {db,query,one,org,login,base};
 }
 
+test("Из карточки клиента — ошибка, дубль и новая сделка с исходной связью",async t=>{
+  const {db,one,login,org}=await setup(t,true);
+  const req=await login();
+  db.exec("UPDATE clients SET name='Одинаковые' WHERE id IN (1,2)");
+  const id=2,path="/clients/"+id+"/deals";
+  const data={asset:"Оборудование",amount:"-1",client_name:"Подмена",inn:"0000000003",once:"client-test-token-123"};
+  const err=await req(path,data);
+  assert.equal(err.code,400);
+  assert.match(err.text,/client-launch.*open/);
+  assert.doesNotMatch(err.text,/<h1>Главная/);
+  data.amount="5";
+  const dup=await req(path,data);
+  assert.equal(dup.code,409);
+  assert.match(dup.text,/Создать ещё одну/);
+  data.dup_ok="1";
+  const before=one("SELECT count(*) n FROM deals").n;
+  for(let i=0;i<2;i++)assert.equal((await req(path,data)).code,303);
+  assert.equal(one("SELECT count(*) n FROM deals").n,before+1);
+  assert.equal(one("SELECT client_id FROM deals ORDER BY id DESC LIMIT 1").client_id,id);
+  await req("/roles",{op:"view",assignment:org.active().find(x=>x.role==="director").id});
+  assert.equal((await req(path,data)).code,403);
+});
+
+test("Реестр — демонстрационные договоры, фильтры, права и обратимость",async t=>{
+  const {db,one,login,org}=await setup(t,true);
+  const seed=require("../scripts/demo-contracts").demoContracts,req=await login();
+  const ids=seed(db);
+  assert.deepEqual(seed(db),ids);
+  for(const [q,n] of [["",5],["q=0000000003",2],["q=101",1],["status=late",3],["status=short",1],["status=work",1],["status=long",1],["status=ok",1],["status=empty",1],["q=105&status=late",0]]){
+    const r=await req("/contracts?"+q);
+    assert.equal(r.code,200);
+    assert.equal((r.text.match(/<a class="reg-line"/g)||[]).length,n,q);
+  }
+  await req("/roles",{op:"view",assignment:org.active().find(x=>x.role==="monitor").id});
+  const page=(await req("/contracts")).text;
+  assert.match(page,/ДЕМО-101/);
+  assert.doesNotMatch(page,/ДЕМО-103/);
+  assert.equal((await req("/contracts/"+ids[2])).code,403);
+  seed(db,true);
+  assert.equal(one("SELECT count(*) n FROM contracts").n,0);
+  assert.equal(one("SELECT count(*) n FROM contract_snapshots").n,0);
+  assert.equal(one("SELECT count(*) n FROM pragma_foreign_key_check").n,0);
+});
+
 test("График и платежи — атомарность, кратность, полномочия и сверка EWS",async t=>{
   const {db,one,login,org}=await setup(t,true);
   const req=await login();
