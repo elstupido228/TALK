@@ -592,3 +592,16 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 
 /* Запас до смены класса (seed/calc/margins-view.js): цвета классов */
 .mg { --mg-1: var(--accent); --mg-1-bg: var(--accent-bg); --mg-2: var(--target); --mg-2-bg: var(--target-bg); --mg-3: var(--error); --mg-3-bg: var(--error-bg); --mg-ink: var(--text); --mg-muted: var(--muted); --mg-line: var(--line); --mg-track: var(--line); }
+
+.svc,.svc *,.pay-line>* { min-width:0; overflow-wrap:anywhere }
+.svc { margin-bottom:16px }
+.svc summary { color:var(--accent); cursor:pointer; padding:12px 0; min-height:44px }
+.svc .ct-form { display:grid; gap:12px; margin-bottom:16px }
+.svc-log,.pay-line { border-top:1px solid var(--line); padding:12px 0 }
+.pay-line { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; font-size:15px }
+.pay-line summary { padding:0; cursor:pointer }
+@media(max-width:560px){
+  .pay-line { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .deal-grid .kv,.kv { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+  .kv dd { margin-bottom:8px }
+}

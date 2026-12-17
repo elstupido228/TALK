@@ -369,3 +369,94 @@ test("Администратор назначает сотрудника, мен
   assert.equal((await create()).code,403);
   assert.equal((await worker("/api/ews/risk-map/1/restore",{})).code,403);
 });
+
+test("Договоры — очередь, обещание, приём СПА, оплата и возврат",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const day=require("../app/tasks").today();
+  const view=async assignment=>assert.equal((await req("/roles",{op:"view",assignment})).code,303);
+  const spa=one("select employee from assignments where role='spa'").employee;
+  const token=()=>require("node:crypto").randomUUID();
+  const post=(id,kind,fields={})=>req("/contracts/"+id+"/work",{kind,note:"Проверка",token:token(),last:one("select max(id) n from work_events where contract_id=?",id).n||0,version:1,...fields});
+  await view(1);
+  assert.match((await req("/")).text,/Связаться с клиентом/);
+  assert.match((await req("/search?q=ДЕМО-103")).text,/href="\/contracts\/3/);
+  assert.equal((await post(3,"promise",{amount:80000,due:day})).code,400);
+  const key=token();
+  for(let i=0;i<2;i++)assert.equal((await post(3,"promise",{token:key,amount:50000,due:day})).code,303);
+  assert.equal(one("SELECT count(*) n FROM work_events").n,1);
+  assert.match((await req("/tasks")).text,/Проверить обещание/);
+  assert.equal((await post(3,"refer",{owner:spa})).code,403);
+  await view(6);
+  assert.equal((await req("/contracts/1")).code,403);
+  await view(5);
+  const prev=one("select owner_id from contracts where id=1").owner_id;
+  assert.equal((await post(1,"refer",{owner:spa})).code,303);
+  assert.equal((await post(1,"accept")).code,403);
+  await view(6);
+  assert.match((await req("/")).text,/Подтвердить приём/);
+  assert.equal((await post(1,"accept")).code,303);
+  assert.equal((await post(1,"return")).code,403);
+  assert.equal(one("select owner_id from contracts where id=1").owner_id,spa);
+  await view("");
+  const pay={token:token(),version:1,amount:60000,date:day};
+  assert.equal((await req("/contracts/1/receipt",pay)).code,303);
+  assert.equal((await req("/contracts/1/receipt",pay)).code,409);
+  assert.equal((await req("/contracts/3/receipt",{...pay,token:token(),amount:20000})).code,303);
+  await view(6);
+  assert.equal((await post(1,"return",{version:2})).code,303);
+  assert.equal(one("select owner_id from contracts where id=1").owner_id,prev);
+  assert.equal((await req("/contracts/1")).code,403);
+  await view(1);
+  assert.match((await req("/tasks")).text,/Проверить обещание · 30\s000/);
+});
+test("Продажи — учитывается сумма подписи, смена стадии не создаёт продажи",async t=>{
+  const {login}=await setup(t,true),req=await login();
+  await req("/roles",{op:"view",assignment:1});
+  assert.equal((await req("/deals/5/stage",{stage:"contract"})).code,303);
+  assert.match((await req("/")).text,/Заключено за месяц<\/span><b>0/);
+  assert.match((await req("/clients/5/contracts?deal=5")).text,/value="60000000"/);
+  assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-06",signed:require("../app/tasks").today(),amount:58000000,items:"Техника"})).code,303);
+  assert.match((await req("/")).text,/Заключено за месяц<\/span><b>1<\/b><small>58/);
+  assert.doesNotMatch((await req("/deals/list?set=pipe")).text,/href="\/deals\/5"/);
+  assert.match((await req("/deals/list?set=contract")).text,/QA-06/);
+  assert.equal((await req("/deals/5/stage",{stage:"monitoring"})).code,409);
+});
+
+test("Заключение — доступ на срок запроса и передача менеджеру",async t=>{
+  const {one,login}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where role='analyst'").employee;
+  const post=(kind,last)=>req("/deals/5/work",{kind,owner,last,note:"Проверка условий",version:0,token:require("node:crypto").randomUUID()});
+  await view(4);
+  assert.equal((await req("/deals/5")).code,404);
+  await view(1);
+  assert.equal((await post("request",0)).code,303);
+  await view(4);
+  assert.equal((await req("/deals/5")).code,200);
+  assert.equal((await post("review",1)).code,303);
+  assert.equal((await req("/deals/5")).code,404);
+  await view(1);
+  assert.match((await req("/tasks")).text,/Заключение/);
+  assert.match((await req("/deals/5")).text,/Проверка условий/);
+});
+
+test("Границы очереди по договору и задача клиента без сделки",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  await req("/roles",{op:"view",assignment:1});
+  const day=Date.parse(require("../app/tasks").today());
+  for(const days of [3,4,29,30,31]){
+    const due=new Date(day-days*86400000).toISOString().slice(0,10);
+    db.prepare("UPDATE contract_snapshots SET body=json_set(body,'$.schedule[0].due',?) WHERE contract_id=3").run(due);
+    const page=(await req("/tasks")).text;
+    assert.equal(page.split("Связаться с клиентом").length-1,Number(days>=4&&days<30));
+    assert.equal(page.split("Проверить направление в СПА").length-1,Number(days>=30));
+  }
+  const id=one("select client_id from contracts where id=3").client_id;
+  const post=(kind,last,prior)=>req("/clients/"+id+"/work",{kind,last,prior,version:0,note:"Сверка адреса",token:require("node:crypto").randomUUID()});
+  assert.equal((await post("task",0,0)).code,303);
+  assert.match((await req("/tasks")).text,/Сверка адреса/);
+  assert.equal((await post("complete",1,1)).code,303);
+  assert.doesNotMatch((await req("/tasks")).text,/Сверка адреса/);
+});

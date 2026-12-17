@@ -19,7 +19,7 @@ function page(user,c,m) {
   const title=row?"Договор № "+row.number:"Регистрация договора";
   const back=`/clients/${c.id}#contracts`;
   return layout({title,user,active:row?"contracts":"clients",body:`<div class="ct ct-page">
-    ${row?'<a class="ct-back" href="/contracts">← Договоры</a> · ':""}<a class="ct-back" href="${back}">${row?"Карточка клиента":"← Договоры клиента"}</a>
+    ${row?`<a class="ct-back" href="/contracts${m.back?"?"+esc(m.back):""}">← Договоры</a> · `:""}<a class="ct-back" href="${back}">${row?"Карточка клиента":"← Договоры клиента"}</a>
     <h1>${esc(title)}</h1>
     <p>${esc(c.name)}${c.inn?" · ИНН "+esc(c.inn):""}</p>
     ${row ? `<section class="panel">
@@ -27,10 +27,10 @@ function page(user,c,m) {
       ${deal?`<a class="ct-back" href="/deals/${deal.id}">Сделка №${deal.id}</a>`:row.deal_id?"":"<p class='muted'>Без исходной сделки</p>"}
       <h2>Предметы лизинга · ${items.length}</h2>
       <ol>${items.map(name=>`<li>${esc(name)}</li>`).join("")}</ol>
-    </section>${require("./views-payments").paymentsPanel(m,money,date)}`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
+    </section>${require("./views-payments").paymentsPanel(m,money,date)}${require("./views-service").panel(m.work)}`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
       ${error?`<p class="ferr" role="alert">${esc(error)}</p>`:""}
       <label>Исходная сделка<select name="deal" required>
-        ${options.length?'<option value="" disabled selected>Выберите вариант</option>':""}
+        ${options.length&&!v.deal?'<option value="" disabled selected>Выберите вариант</option>':""}
         ${options.map(d=>`<option value="${d.id}" ${String(d.id)===v.deal?"selected":""}>№${d.id} · ${esc(d.asset||"Договор")}</option>`).join("")}
         <option value="none" ${v.deal==="none"?"selected":""}>Без сделки (портфель)</option>
       </select></label>
@@ -69,7 +69,7 @@ function registerPage(user,contracts,ledger,params){
     ${rows.length?`<p>Договоров · <b>${rows.length}</b> &nbsp; С просрочкой · <b>${rows.filter(x=>x.l.dpd).length}</b></p>
     <div class="panel reg-list">
       <div class="reg-line reg-title" aria-hidden="true"><span>Договор и клиент</span><span>Остаток</span><span>Просрочка</span></div>
-      ${rows.map(({c,l,group})=>`<a class="reg-line" href="/contracts/${c.id}">
+      ${rows.map(({c,l,group})=>`<a class="reg-line" href="/contracts/${c.id}${params.size?"?back="+encodeURIComponent(params.toString()):""}">
         <span><b>№ ${esc(c.number)}</b> · ${date(c.signed)}<strong>${esc(c.name)}</strong>${c.inn?"ИНН "+esc(c.inn):""}</span>
         <span><span class="reg-label">Остаток</span><strong>${l.version?money(l.balance):"—"}</strong></span>
         <span><span class="reg-label">Просрочка</span>${l.dpd?`<strong class="reg-${group}">${money(l.overdue)}</strong>${l.dpd} дн.`:filters.get(group)}</span></a>`).join("")}

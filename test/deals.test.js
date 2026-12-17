@@ -581,18 +581,18 @@ test("одна главная кнопка на стадии: инструмен
   assert.match(stage, /<a class="btn" href="\/check\?inn=0000000001&amp;deal=\d+">Проверить клиента по ИНН<\/a>/);
 });
 
-test("главная: число на плитке = строки списка, куда она ведёт; «Заключено за месяц» — переход на «Договор»", async () => {
+test("главная: число на плитке = строки списка, куда она ведёт; «Заключено за месяц» требует подписи", async () => {
   const loc = (await post("/deals", team, { client_name: "ООО «Заключённая»", asset: "Спецтехника", amount: "11" })).headers.get("location");
   await post(`${loc}/stage`, team, { stage: "__any", stage_any: "contract" });
   const home = (await get("/", team))[1];
   const tile = (label) => Number(home.match(new RegExp(`<span>${label}</span><b>([0-9]+)</b>`))[1]);
   const rows = async (href) => ((await get(href, team))[1].match(/<tr[^>]*><td><a href="\/deals\/\d+">/g) || []).length;
-  for (const [label, href] of [["В работе до выдачи", "/deals/list?set=pipe"], ["Заключено за месяц", "/deals/list?set=contract"], ["Дольше 14 дней на стадии", "/deals/list?set=stuck"], ["В мониторинге", "/deals/list?stage=monitoring"], ["В просрочке", "/deals/list?set=overdue"]])
+  for (const [label, href] of [["В работе до выдачи", "/deals/list?set=pipe"], ["Заключено за месяц", "/deals/list?set=contract"], ["Дольше 14 дней на стадии", "/deals/list?set=stuck"], ["В мониторинге", "/deals/list?stage=monitoring"]])
     assert.strictEqual(tile(label), await rows(href), label);
-  assert.ok(tile("Заключено за месяц") >= 1);
+  assert.equal(tile("Заключено за месяц"),0);
   const list = (await get("/deals/list?set=contract", team))[1];
-  assert.match(list, /Показаны сделки: <b>заключены в этом месяце \(переход на «Договор»\)<\/b>/);
-  assert.match(list, /ООО «Заключённая»/);
+  assert.match(list, /подписаны в этом месяце/);
+  assert.doesNotMatch(list, /ООО «Заключённая»/);
 });
 
 test("оформление: значок вкладки, заголовки модулей по шаблону «Раздел — портал»", async () => {

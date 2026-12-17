@@ -89,7 +89,7 @@ function createClients(db) {
 
   function list(query = "") {
     const s = norm(query), digits = String(query).replace(/\D/g, "");
-    return q.all.all().filter((c) => !s || norm(c.name).includes(s) || (digits.length >= 3 && (c.inn || "").includes(digits)) || norm(c.contact_name).includes(s) || (digits.length >= 3 && (c.phone || "").replace(/\D/g, "").includes(digits)));
+    return q.all.all().filter((c) => !s || norm(c.name).includes(s) || (!/[a-zа-яё]/i.test(s) && digits.length >= 3 && (c.inn || "").includes(digits)) || norm(c.contact_name).includes(s) || (!/[a-zа-яё]/i.test(s) && digits.length >= 3 && (c.phone || "").replace(/\D/g, "").includes(digits)));
   }
 
   return { ensure, nameFromSource, update, list, get: (id) => q.get.get(id) || null, byInn: (inn) => q.byInn.get(inn) || null };

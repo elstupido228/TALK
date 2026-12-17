@@ -38,7 +38,7 @@ function dealTasks(d, m) {
 </form></details>` : "";
   return `<section class="panel wide" id="tasks">
   <h2>Задачи <span class="muted small">${open.length ? `открыто: ${open.length}` : "открытых нет"}</span></h2>
-  ${open.length ? `<ul class="todo-list">${open.map((t) => taskItem(t, { canEdit: m.canEdit, back })).join("")}</ul>` : `<p class="muted">Открытых задач нет.${form ? " Поставьте следующий шаг, чтобы сделка не потерялась." : ""}</p>`}
+  ${open.length ? `<ul class="todo-list">${open.map((t) => taskItem(t, { canEdit: m.canEdit, back })).join("")}</ul>` : `<p class="muted">По сделкам открытых задач нет.${form ? " Поставьте следующий шаг, чтобы сделка не потерялась." : ""}</p>`}
   ${form}
   ${done.length ? `<details class="tasks-done"><summary>Выполненные (${done.length})</summary><ul class="todo-list">${done.map((t) => taskItem(t, { canEdit: m.canEdit, back })).join("")}</ul></details>` : ""}
 </section>`;
@@ -48,8 +48,8 @@ function dealTasks(d, m) {
 function myTasksPanel(tasks, canEdit) {
   const late = tasks.filter((t) => status(t) === "overdue").length, now = tasks.filter((t) => status(t) === "today").length;
   return `<section class="panel wide my-tasks">
-  <h2>Мои задачи <span class="muted small">${late ? `<b class="overdue-n">просрочено: ${late}</b> · ` : ""}на сегодня: ${now} · всего открыто: ${tasks.length}</span></h2>
-  ${tasks.length ? `<ul class="todo-list">${tasks.slice(0, 6).map((t) => taskItem(t, { canEdit, back: "/", showDeal: true })).join("")}</ul>` : `<p class="muted">Открытых задач нет. Задачи ставятся в карточке сделки или вместе с комментарием о звонке.</p>`}
+  <h2>Мои задачи по сделкам <span class="muted small">${late ? `<b class="overdue-n">просрочено: ${late}</b> · ` : ""}на сегодня: ${now} · всего открыто: ${tasks.length}</span></h2>
+  ${tasks.length ? `<ul class="todo-list">${tasks.slice(0, 6).map((t) => taskItem(t, { canEdit, back: "/", showDeal: true })).join("")}</ul>` : `<p class="muted">По сделкам открытых задач нет. Задачи ставятся в карточке сделки или вместе с комментарием о звонке.</p>`}
   <p><a class="btn" href="/tasks">Все задачи →</a></p>
 </section>`;
 }
@@ -65,6 +65,7 @@ function tasksPage(user, m) {
     body: `<h1>Задачи</h1>
 <p class="seg-links"><a href="/tasks"${m.mine ? ' aria-current="page"' : ""}>Мои</a><a href="/tasks?all=1"${m.mine ? "" : ' aria-current="page"'}>Все</a></p>
 <div class="dash">
+${require("./views-service").queuePanel(m.queue.filter(x=>!m.mine||x.assignee_id===m.userId),user)}
 ${group("Просрочено", list.filter((t) => status(t) === "overdue"), "Просроченных задач нет.")}
 ${group("Сегодня", list.filter((t) => status(t) === "today"), "На сегодня задач нет.")}
 ${group("Дальше", list.filter((t) => ["soon", "later"].includes(status(t))), "Задач на будущие дни нет.")}

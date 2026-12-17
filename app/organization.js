@@ -152,6 +152,7 @@ function organization(db, demo=false) {
       return !!root && chain(unitOf(d)).includes(root);
     }
     const allow=(a,key)=>!!(flags.get("staff:"+id+"/"+key) ?? flags.get("role:"+a.role+"/"+key) ?? roles[a.role][2].split(" ").includes(key));
+    u.hasRole=role=>assignments.some(a=>a.role===role && allow(a,"read"));
     u.unassigned=d=>!d.owner_id || people.get(d.owner_id)?.disabled || (people.get(d.owner_id)?.unit && !assigned.has(d.owner_id));
     u.permits=(key,d)=>{
       if(full)return true;

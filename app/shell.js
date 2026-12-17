@@ -69,7 +69,7 @@ function open(user, active) {
   <a class="sh-brand" href="/">Контур контроля лизинговой сделки<br><small>прототип</small></a>
   <input type="checkbox" id="sh-toggle" class="sh-toggle"><label class="sh-burger" for="sh-toggle">${icon('<path d="M4 7h16M4 12h16M4 17h16"/>')}Меню</label>
   <div class="sh-drawer">
-    <form class="sh-search" method="get" action="/search" role="search"><label class="sh-sr" for="sh-q">Поиск по порталу</label><input id="sh-q" name="q" placeholder="Поиск: клиент, ИНН, телефон" autocomplete="off"></form>
+    <form class="sh-search" method="get" action="/search" role="search"><label class="sh-sr" for="sh-q">Поиск по порталу</label><input id="sh-q" name="q" placeholder="Клиент, ИНН, № договора" autocomplete="off"></form>
     <nav class="sh-nav">${WORK.filter(([key])=>key!=="monitoring" || !user.permits || user.permits("portfolio")).map(link(active, user.tasksDue)).join("")}</nav>
     <div class="sh-cap">Справка</div>
     <nav class="sh-nav help">${help.map(link(active)).join("")}</nav>

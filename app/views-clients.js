@@ -93,7 +93,7 @@ function clientPage(user, m) {
     <p>${a.length ? `В работе: <b>${a.length}</b> на <b>${mln(sum(a))}</b>` : "В работе сделок нет"}${closed ? ` · закрыто или в архиве: ${closed}` : ""}</p>
     ${m.deals.length ? `<div class="scroll"><table class="list-table"><thead><tr><th>Сделка</th><th>Предмет</th><th>Стадия</th><th class="r">Сумма</th></tr></thead><tbody>${m.deals.map((d) => `<tr${d.outcome || d.archived_at ? ' class="muted"' : ""}><td><a href="/deals/${d.id}">Сделка №${d.id}</a></td><td>${esc(d.asset || "—")}</td><td>${esc(stageTitle(d))}</td><td class="r">${mln(d.amount_mln)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Сделок нет.</p>`}
   </section>
-  ${require("./views-contracts").summary(c,m)}
+  ${require("./views-contracts").summary(c,m)}${require("./views-service").panel(m.work)}
 </div>`,
   });
 }

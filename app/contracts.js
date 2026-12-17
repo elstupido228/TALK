@@ -33,7 +33,9 @@ function registerStore(db) {
   const items=id=>db.prepare("SELECT name FROM contract_items WHERE contract_id=? ORDER BY id").all(id).map(r=>r.name);
   const client=id=>get("SELECT * FROM clients WHERE id=?",id);
   const byDeal=id=>get("SELECT id FROM contracts WHERE deal_id=?",id);
-  const visible=(u,c)=>!!c && u.permits("read",{owner_id:c.owner_id,stage:"monitoring"});
+  let pending=()=>false;
+  const visible=(u,c)=>!!c && (u.permits("read",{owner_id:c.owner_id,stage:"monitoring"}) ||
+    (u.hasRole?.("spa") && u.permits("tasks") && pending(u,c)));
   const list=(u,id)=>db.prepare("SELECT * FROM contracts WHERE client_id=? ORDER BY signed DESC,id DESC").all(id).filter(c=>visible(u,c));
   function check(ok,message,status=400) {
     if(!ok) throw Object.assign(new Error(message),{status});
@@ -82,6 +84,6 @@ function registerStore(db) {
     } catch(e) { db.exec("ROLLBACK"); throw e; }
   }
   const all=u=>db.prepare("SELECT t.*,c.name,c.inn FROM contracts t JOIN clients c ON c.id=t.client_id ORDER BY signed DESC,t.id DESC").all().filter(t=>visible(u,t));
-  return {register,list,visible,items,byDeal,all,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
+  return {setPending:fn=>{pending=fn;},register,list,visible,items,byDeal,all,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
 }
 module.exports={registerStore};

@@ -1,0 +1,146 @@
+const {today}=require("./tasks");
+
+const money=n=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(n/100);
+const date=d=>d?.split("-").reverse().join(".");
+function check(ok,msg,status=400){if(!ok)throw Object.assign(new Error(msg),{status});}
+function due(day){
+  check(/^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day&&day>=today(),"Выберите сегодняшнюю или будущую дату.");
+  return day;
+}
+function cents(s){
+  const v=String(s||"").replace(",",".");
+  check(/^\d{1,12}(\.\d{1,2})?$/.test(v)&&Number(v)>0,"Укажите сумму в рублях с точностью до копейки.");
+  return Math.round(Number(v)*100);
+}
+const titles={request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
+const subject={client:"client_id",contract:"contract_id",deal:"deal_id"};
+function servicing(db,contracts,ledger,org){
+  db.exec(`CREATE TABLE IF NOT EXISTS work_events(
+    id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients, contract_id INTEGER REFERENCES contracts, deal_id INTEGER REFERENCES deals,
+    kind TEXT NOT NULL, note TEXT NOT NULL, due TEXT, amount INTEGER, paid INTEGER, episode TEXT,
+    actor INTEGER NOT NULL REFERENCES users, employee INTEGER NOT NULL REFERENCES users, owner INTEGER REFERENCES users, previous_owner INTEGER REFERENCES users,
+    at INTEGER NOT NULL, prior INTEGER REFERENCES work_events, token TEXT NOT NULL, UNIQUE(actor,token), CHECK((client_id IS NOT NULL)+(contract_id IS NOT NULL)+(deal_id IS NOT NULL)=1)
+  );
+  CREATE INDEX IF NOT EXISTS work_by_contract ON work_events(contract_id,id);
+  CREATE INDEX IF NOT EXISTS work_by_client ON work_events(client_id,id);
+  CREATE INDEX IF NOT EXISTS work_by_deal ON work_events(deal_id,id);`);
+  const all=(sql,...p)=>db.prepare(sql).all(...p);
+  const get=(sql,...p)=>db.prepare(sql).get(...p);
+  const history=(type,id)=>all(`SELECT w.*,u.name,r.name AS recipient FROM work_events w JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
+  const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>org.context(a).permits(role==="analyst"?"review":"tasks",{owner_id:a.id,stage:"monitoring"}));
+  contracts?.setPending((u,c)=>{
+    const event=get("SELECT kind,owner FROM work_events WHERE contract_id=? AND kind IN ('refer','accept','return') ORDER BY id DESC LIMIT 1",c.id);
+    return event?.kind==="refer" && event.owner===u.id;
+  });
+  function state(u,type,row,l){
+    const events=history(type,row.id);
+    const route=events.find(e=>["refer","accept","return"].includes(e.kind));
+    const status=route?.kind==="refer"?"pending":route?.kind==="accept"?"accepted":"normal";
+    const contract=type==="contract";
+    const target=contract?{owner_id:row.owner_id,stage:"monitoring"}:row;
+    const canTask=type==="client"?u.permits("tasks"):u.permits("tasks",target);
+    const owner=contract?get("SELECT name FROM users WHERE id=?",row.owner_id)?.name:null;
+    const episode=l?.oldest;
+    const contact=events.find(e=>["contact","promise"].includes(e.kind)&&e.episode===episode);
+    const promise=contract?events.find(e=>e.kind==="promise" && e.episode===episode):null;
+    const left=promise?Math.max(0,promise.amount-Math.max(0,l.paid-promise.paid)):0;
+    const needs=contract && l.dpd>=4 && l.dpd<30 && !contact && status==="normal";
+    const jobs=events.filter(e=>e.kind==="task"&&!events.some(t=>t.prior===e.id));
+    const actions=[];
+    if(type==="deal"){
+      if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&["assessment","decision"].includes(row.stage)){
+        if(u.permits("edit",row)&&events[0]?.kind!=="request")actions.push("request");
+        if(u.full||u.hasRole("analyst")&&u.permits("review")&&(u.permits("review",row)||events[0]?.owner===u.id&&events[0]?.kind==="request"))actions.push("review","clarify");
+      }
+    }else if(contract){
+      if(status==="pending"){
+        if(u.full||u.id===route.owner && u.hasRole("spa") && u.permits("tasks"))actions.push("accept");
+      }else{
+        if(status==="accepted" && l.version && !l.overdue && (u.full||u.hasRole("spa")&&canTask))actions.push("return");
+        if(status==="normal"&&l.dpd>=30&&canTask){
+          if(u.full||u.hasRole("monitor")&&u.permits("portfolio",target))actions.push("refer");
+          else if(u.hasRole("manager"))actions.push("assign");
+        }
+        if(canTask)actions.push("contact",...(l.overdue?["promise"]:[]));
+      }
+    }
+    if(canTask&&type!=="deal")actions.push("task");
+    if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
+    return {events,status,route,owner,contact,promise,left,needs,jobs,actions,episode,version:l?.version||0};
+  }
+  function record(u,type,row,f){
+    db.exec("BEGIN IMMEDIATE");
+    try{
+      check(/^[\w-]{16,64}$/.test(f.token||""),"Обновите страницу.");
+      if(get("SELECT id FROM work_events WHERE actor=? AND token=?",u.actorId,f.token)){db.exec("COMMIT");return;}
+      const l=type==="contract"?ledger.read(row,undefined,true):null;
+      const s=state(u,type,row,l),kind=f.kind,note=(f.note||"").trim();
+      check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
+      check(s.actions.includes(kind),"Действие недоступно.",403);
+      check(note.length<=1000 && (note||["return","accept"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
+      let deadline=null,amount=null,prior=null,owner=u.id;
+      if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
+      if(kind==="promise"){amount=cents(f.amount);check(amount<=l.overdue,"Обещание превышает текущий долг.");}
+      if(kind==="complete"||(["contact","promise"].includes(kind)&&Number(f.prior))){
+        check(s.jobs.some(j=>j.id===Number(f.prior) && (u.full||j.owner===u.id)),"Поручение уже закрыто или недоступно.",409);
+        prior=Number(f.prior);
+      }
+      if(kind==="request"||kind==="refer"||kind==="assign"){
+        owner=Number(f.owner);
+        check(people(kind==="request"?"analyst":kind==="assign"?"monitor":"spa").some(a=>a.id===owner),"Выберите сотрудника.");
+      }
+      if(kind==="review"||kind==="clarify"){owner=row.owner_id||u.id;prior=s.events[0]?.kind==="request"?s.events[0].id:null;}
+      if(kind==="accept"){owner=s.route.owner;prior=s.route.id;}
+      if(kind==="return"){
+        const referral=s.events.find(e=>e.kind==="refer");
+        owner=referral.previous_owner;prior=s.route.id;
+      }
+      if(["assign","accept","return"].includes(kind)){
+        db.prepare("UPDATE work_events SET owner=? WHERE contract_id=? AND kind='task' AND owner=? AND NOT EXISTS(SELECT 1 FROM work_events result WHERE result.prior=work_events.id)").run(owner,row.id,row.owner_id);
+        check(db.prepare("UPDATE contracts SET owner_id=? WHERE id=? AND owner_id=?").run(owner,row.id,row.owner_id).changes===1,"Владелец изменился.",409);
+      }
+      db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
+      db.exec("COMMIT");
+    }catch(e){db.exec("ROLLBACK");throw e;}
+  }
+  function queue(u,rows,clientAccess){
+    const list=[];
+    function add(label,href,text,assignee,deadline,kind){
+      list.push({label,href,text,assignee_id:assignee,due:deadline,kind});
+    }
+    for(const c of rows){
+      const l=ledger.read(c,undefined,true),s=state(u,"contract",c,l);
+      const label=c.name+" · № "+c.number,href="/contracts/"+c.id+"#work";
+      const item=(text,who=c.owner_id,deadline=null,kind="debt")=>add(label,href,text,who,deadline,kind);
+      if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА":"Ожидает приёма в СПА",s.route.owner);
+      else if(s.status==="accepted")item(l.overdue?"В работе СПА · "+money(l.overdue):"Подтвердить возврат");
+      else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
+      else if(s.needs)item("Связаться с клиентом · "+money(l.overdue));
+      if(s.left && l.overdue)item("Проверить обещание · "+money(s.left),c.owner_id,s.promise.due,"promise");
+      for(const j of s.jobs)item(j.note,j.owner,j.due,"task");
+    }
+    for(const t of all("SELECT w.*,c.name FROM work_events w JOIN clients c ON c.id=w.client_id WHERE kind='task' AND NOT EXISTS(SELECT 1 FROM work_events r WHERE r.prior=w.id)")){
+      if(clientAccess(u,{id:t.client_id}))add(t.name,"/clients/"+t.client_id+"#work",t.note,t.owner,t.due,"task");
+    }
+    for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','decision') AND archived_at IS NULL AND outcome IS NULL")){
+      if(!u.visible(d)||contracts.byDeal(d.id))continue;
+      const e=history("deal",d.id)[0];
+      if(e?.kind==="request"||(!e&&u.hasRole("analyst")))add(d.title,"/deals/"+d.id+"#work","Подготовить заключение",e?.owner||d.owner_id,null,"review");
+      else if(e&&e.kind!=="request")add(d.title,"/deals/"+d.id+"#work",titles[e.kind],d.owner_id,null,"review");
+    }
+    return list.sort((a,b)=>(a.due||"").localeCompare(b.due||""));
+  }
+  function model(u,type,row){
+    const s=state(u,type,row,type==="contract"?ledger.read(row,undefined,true):null);
+    const role=s.actions.includes("request")?"analyst":s.actions.includes("refer")?"spa":s.actions.includes("assign")?"monitor":null;
+    return {...s,employee:u.id,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role):[]};
+  }
+  function requested(u,d){
+    if(!d||!u.hasRole("analyst")||!u.permits("review")||!["assessment","decision"].includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;
+    const event=history("deal",d.id)[0];
+    return event?.kind==="request" && event.owner===u.id;
+  }
+  return {requested,model,state,record,queue,people,history};
+}
+module.exports={servicing,titles,money,date};

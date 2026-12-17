@@ -99,15 +99,22 @@ function createApp(db, opts = {}) {
   const contracts=require("./contracts").registerStore(db);
   const {paymentsStore,lines}=require("./contract-payments");
   const ledger=paymentsStore(db,ews.model);
+  const work=require("./servicing").servicing(db,contracts,ledger,org);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
-    contracts:contracts.list(u,c.id),
+    work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
     register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
       (!u.limited || deals.byClient(c.id).some(d=>u.permits("edit",d)))
   });
-  const visibleDeals = u => deals.list().filter(u.visible);
+  const salesInfo=db.prepare("SELECT id,number,signed,amount FROM contracts WHERE deal_id=?");
+  const visibleDeals = u => deals.list().filter(u.visible).map(d=>{
+    const sale=salesInfo.get(d.id);
+    return sale?{...d,signed:sale.signed,contractNumber:sale.number,amount_mln:sale.amount/1e8}:d;
+  });
+  const taskEditors=(u,d)=>editors(u).filter(a=>a.id===u.id || !db.prepare("SELECT id FROM staff WHERE id=?").get(a.id) ||
+    org.context(a).permits("tasks",d));
   const accessibleClient = (u,c,write=false) => {
     if(!c)return false;
     if(!u.limited)return !write || u.permits("edit");
@@ -126,7 +133,10 @@ function createApp(db, opts = {}) {
     // к следующему открытию). Без сохранённого значения ждём источник не дольше 1,5 с.
     const fresh = connectors.call("cbr", "key-rate", {}, { userId: user.id }).catch(() => null);
     const keyRate = connectors.peek("cbr", "key-rate", {}) || (await Promise.race([fresh, new Promise((r) => setTimeout(() => r(null), 1500))]));
-    return { summary: portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), canEdit: can(user, "deals.edit"), myTasks: openTasks(user).filter((t) => t.assignee_id === user.id), ...lateTasks(user) };
+    const registered=contracts.all(user);
+    const lateContracts=registered.map(c=>ledger.read(c,undefined,true)).filter(l=>l.overdue);
+    const queue=work.queue(user,registered,accessibleClient);
+    return {queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), canEdit: can(user, "deals.edit"), myTasks: openTasks(user).filter((t) => t.assignee_id === user.id), ...lateTasks(user) };
   }
 
   // Поля сделки из формы (запуск и правка). Ошибка — {status: 400, field}
@@ -212,7 +222,7 @@ function createApp(db, opts = {}) {
   async function dealModel(user, deal) {
     const client = deal.inn ? await checkClient(user, deal.inn) : null;
     const classes = client?.fin?.data?.reports?.length ? annualClasses(client.fin.data) : [];
-    return { deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: editors(user), user, files: files.byDeal(deal.id) };
+    return { work:work.model(user,"deal",deal),deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files: files.byDeal(deal.id) };
   }
 
   async function launchDeal(user, f, selected) {
@@ -257,7 +267,7 @@ function createApp(db, opts = {}) {
     const [party, fin, kontur, spark, onec, crm] = await Promise.all([call("dadata", "party"), call("fin", "reports"), call("kontur", "check"), call("spark", "risk"), call("onec", "contracts"), call("crm", "applications")]);
     if (party.failed) return { ...m, error: `DaData: ${party.failed}` };
     const ok = (r) => (r.failed ? null : r);
-    const portal = { client: accessibleClient(user,clients.byInn(inn))?clients.byInn(inn):null, deals: visibleDeals(user).filter((d) => d.inn === inn) };
+    const portal = { contracts:contracts.all(user).filter(c=>c.inn===inn), client: accessibleClient(user,clients.byInn(inn))?clients.byInn(inn):null, deals: visibleDeals(user).filter((d) => d.inn === inn) };
     return { ...m, party, fin: ok(fin), classes: fin.data?.reports ? annualClasses(fin.data) : [], margins: fin.data?.reports ? annualMargins(fin.data) : null, docs: fin.data?.reports ? toDocs(fin.data) : [], side: { kontur: ok(kontur), spark: ok(spark), onec: ok(onec), crm: ok(crm) }, portal };
   }
 
@@ -268,10 +278,10 @@ function createApp(db, opts = {}) {
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
     "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); return VC.clientsPage(u, { q, canEdit: can(u, "deals.edit"), clients: clientsFor(u,q).map((c) => ({ ...c, deals: clientDeals(u,c) })) }); }],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
-    "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: "all", stage: "", sort: "", dir: "" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
+    "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
-    "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tasks: openTasks(u), done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { queue:work.queue(u,contracts.all(u),accessibleClient),tasks: openTasks(u), done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],
@@ -332,6 +342,8 @@ function createApp(db, opts = {}) {
     const token = H.parseCookies(req).sid;
     const user = org.context(auth.userByToken(token),token);
     if(user){
+      const visible=user.visible;
+      user.visible=d=>visible(d)||work.requested(user,d);
       user.datasetOwner=user.viewRole ? [user.actorId,user.id,user.viewRole].join("/") : user.id;
       user.tasksDue=user.limited?openTasks(user).filter(t=>t.assignee_id===user.id && t.due<=taskToday()).length:tasks.dueCount(user.id);
     }
@@ -400,7 +412,7 @@ function createApp(db, opts = {}) {
       const api=p.match(/^\/api\/deals\/(\d+)\/(stage|class|files)$/);
       if(api && user.limited){
         const d=deals.get(+api[1]);
-        if(!user.visible(d) || (req.method==="POST" && !(user.permits("edit",d)||api[2]==="class" && user.permits("review",d))))return forbidden();
+        if(!user.visible(d) || (req.method==="POST" && !(user.permits("edit",d)||api[2]==="class" && (user.permits("review",d)||work.requested(user,d)))))return forbidden();
       }
     }
     const snapshot=p.match(/^\/(api\/)?contracts\/(\d+)\/payments$/);
@@ -446,6 +458,7 @@ function createApp(db, opts = {}) {
         if (!can(user, "deals.edit")) return H.sendJson(res, 403, { error: { code: "forbidden", message: "Недостаточно прав." } });
         let body = {};
         try { body = JSON.parse((await H.readBody(req, 4096)).toString("utf8") || "{}"); } catch { return H.sendJson(res, 400, { error: { code: "bad_request", message: "Нужен JSON." } }); }
+        if (salesInfo.get(+dm[1]))return H.sendJson(res,409,{error:{message:"Договор уже подписан."}});
         if (!deals.STAGE_IDS.includes(body.stage)) return H.sendJson(res, 400, { error: { code: "bad_request", message: "Неизвестная стадия." } });
         if (deals.get(+dm[1])?.archived_at) return H.sendJson(res, 409, { error: { code: "archived", message: "Сделка в архиве — сначала верните её из архива." } });
         if (deals.get(+dm[1])?.outcome) return H.sendJson(res, 409, { error: { code: "refused", message: "Сделка закрыта отказом — сначала верните её в работу." } });
@@ -526,6 +539,8 @@ function createApp(db, opts = {}) {
       const deal = deals.get(+dp[1]);
       if (!user.visible(deal)) return H.send(res, 404, V.errorPage(user, 404, "Сделка не найдена."));
       if(req.method==="POST" && !user.permits(dp[2]==="/owner"?"transfer":dp[2]==="/tasks"?"tasks":"edit",deal))return forbidden();
+      if(req.method==="POST" && ["/stage","/refuse"].includes(dp[2]) && salesInfo.get(deal.id))
+        return H.send(res,409,V.errorPage(user,409,"Договор уже подписан."));
       // адрес действия, открытый заново (обновление страницы после ошибки, закладка) — карточка сделки
       if (dp[2] && req.method === "GET") return H.redirect(res, `/deals/${deal.id}`);
       if ((dp[2] === "/edit" || dp[2] === "/recheck") && req.method === "POST") {
@@ -612,12 +627,12 @@ function createApp(db, opts = {}) {
 
         const f = await H.readForm(req);
         try {
-          const v = tasks.fields(f, editors(user));
+          const v = tasks.fields(f, taskEditors(user,deal));
           const assignee = v.assignee_id ?? user.id;
           if (assignee !== user.id && db.prepare("SELECT id FROM staff WHERE id=?").get(assignee)) {
             const account=db.prepare("SELECT id,role FROM users WHERE id=?").get(assignee);
             const recipient=org.context(account);
-            if(!recipient.permits("tasks",deal))return H.send(res,400,V.errorPage(user,400,"У исполнителя нет доступа к этой сделке."));
+            if(!recipient.permits("tasks",deal))throw Object.assign(new Error(),{status:400,errors:{assignee_id:"Выберите доступного исполнителя."}});
           }
           const t = tasks.add(deal.id, { ...v, assignee_id: v.assignee_id ?? user.id }, user.id); // исполнитель по умолчанию — автор
           return done(res, `/deals/${deal.id}#tasks`, `Задача поставлена: «${t.text}» до ${t.due.split("-").reverse().join(".")}`);
@@ -651,6 +666,34 @@ function createApp(db, opts = {}) {
       if (!dp[2] && req.method === "GET") return H.send(res, 200, W.dealPage(user, await dealModel(user, deal)));
     }
 
+    const action=p.match(/^\/(contracts|clients|deals)\/(\d+)\/(work|receipt)$/);
+    if(action && req.method==="POST"){
+      if(!user || !can(user,"pages.view"))return forbidden();
+      const f=await H.readForm(req), type=action[1].slice(0,-1),id=Number(action[2]);
+      const row=type==="contract"?contracts.find(id):type==="deal"?deals.get(id):clients.get(id);
+      if(!row || !(type==="contract"?contracts.visible(user,row):type==="deal"?user.visible(row):accessibleClient(user,row)))return forbidden();
+      const path="/"+action[1]+"/"+id;
+      try{
+        if(action[3]==="receipt"){
+          if(type!=="contract"||!user.demo||!canLoad(user,row))return forbidden();
+          const l=ledger.read(row);
+          if(!/^[\w-]{16,64}$/.test(f.token||"") || String(l.version)!==f.version)
+            throw Object.assign(new Error("Обновите договор и сверьте поступления."),{status:409});
+          const rub=x=>({...x,amount:(x.amount/100).toFixed(2)});
+          const schedule=l.version?l.schedule.map(rub):[{due:row.signed,amount:(row.amount/100).toFixed(2)}];
+          const payments=l.payments.map(rub);
+          if(l.version)payments.push({id:f.token,date:f.date,amount:f.amount});
+          ledger.save(row,user,{version:l.version,full:true,schedule,payments});
+          return done(res,path+"#payments",l.version?"Оплата учтена.":"Создан условный график.");
+        }
+        work.record(user,type,row,f);
+        return done(res,type==="deal"&&!user.visible(row)?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work","Результат сохранён.");
+      }catch(e){
+        if(!e.status)throw e;
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,V.errorPage(user,e.status,e.message));
+      }
+    }
     const detail=p.match(/^\/contracts\/(\d+)$/);
     const registration=p.match(/^\/clients\/(\d+)\/contracts$/);
     if(detail || registration) {
@@ -662,7 +705,7 @@ function createApp(db, opts = {}) {
         const deal=row.deal_id && deals.get(row.deal_id);
         return H.send(res,200,contractView.page(user,clients.get(row.client_id),{
           row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null,
-          ledger:ledger.read(row),write:canLoad(user,row)
+          work:work.model(user,"contract",row),demo:user.demo,ledger:ledger.read(row),back:url.searchParams.get("back"),write:canLoad(user,row)
         }));
       }
       const values=req.method==="POST"?await H.readForm(req):null;
@@ -670,7 +713,10 @@ function createApp(db, opts = {}) {
       if(!c || !contractModel(user,c).register)return forbidden();
       const options=deals.byClient(c.id).filter(d=>user.permits("edit",d) && d.stage==="contract" &&
         !d.archived_at && !d.outcome && !contracts.byDeal(d.id));
-      if(!values)return H.send(res,200,contractView.page(user,c,{options}));
+      if(!values){
+        const d=options.find(x=>x.id===Number(url.searchParams.get("deal")));
+        return H.send(res,200,contractView.page(user,c,{options,values:d?{deal:String(d.id),items:d.asset,amount:d.amount_mln?String(Math.round(d.amount_mln*1e8)/100):""}:{}}));
+      }
       try{
         if(!values.deal)throw Object.assign(new Error("Выберите исходную сделку или входящий портфель."),{status:400});
         const result=contracts.register(user,c.id,{...values,deal:values.deal==="none"?null:values.deal});
@@ -737,9 +783,9 @@ function createApp(db, opts = {}) {
       const num = (v) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
       const date = (ms) => (ms ? new Date(ms).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }) : "");
       const stage = (d) => STAGES.find((s) => s.id === d.stage)?.title || d.stage;
-      const STATE = { active: "в работе", refused: "отказ", archived: "архив" };
+      const STATE = { signed:"подписан", active: "в работе", refused: "отказ", archived: "архив" };
       const head = ["№", "Клиент", "ИНН", "Предмет", "Сумма, млн руб.", "Стадия", "Состояние", "Причина отказа", "Ответственный", "На стадии, дней", "Следующая задача", "Срок задачи", "Последняя активность", "Создана"];
-      const lines = rows.map((d) => [d.id, d.title, d.inn, d.asset, num(d.amount_mln), stage(d), STATE[DF.statusOf(d)], d.outcome_reason, d.owner_name || d.owner_email, Math.floor((Date.now() - (d.stage_at || d.created_at)) / 86400000), t.get(d.id)?.text, t.get(d.id)?.due?.split("-").reverse().join("."), date(d.last_at || d.updated_at), date(d.created_at)].map(cell).join(";"));
+      const lines = rows.map((d) => [d.id, d.title, d.inn, d.asset, num(d.amount_mln), d.signed?("Подписан "+d.signed+" №"+d.contractNumber):stage(d), STATE[DF.statusOf(d)], d.outcome_reason, d.owner_name || d.owner_email, Math.floor((Date.now() - (d.stage_at || d.created_at)) / 86400000), t.get(d.id)?.text, t.get(d.id)?.due?.split("-").reverse().join("."), date(d.last_at || d.updated_at), date(d.created_at)].map(cell).join(";"));
       const name = `sdelki-${new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" })}.csv`;
       return H.send(res, 200, "\uFEFF" + [head.join(";"), ...lines].join("\r\n"), "text/csv; charset=utf-8", { "content-disposition": `attachment; filename="${name}"` });
     }

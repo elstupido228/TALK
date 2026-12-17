@@ -15,7 +15,7 @@ const { PIPE } = DF;
 const OVERDUE = ["overdue_30", "overdue_30plus"];
 const FORWARD = [...PIPE, "monitoring"]; // обычный ход сделки; просрочка — не «следующий шаг», а событие
 const REFUSAL_REASONS = ["Стоп-фактор: класс 3 на всех четырёх датах", "Клиент не прошёл проверку", "Клиент отказался", "Не устроили условия", "Другое"];
-const active = (ds) => ds.filter((d) => !d.outcome && !d.archived_at);
+const active = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
 const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
 const daysAgo = (t) => Math.max(0, Math.floor((Date.now() - t) / 86400000));
 const ago = (t) => { const d = daysAgo(t); return d === 0 ? "сегодня" : `${d} ${plural(d, "день", "дня", "дней")}`; };
@@ -65,15 +65,16 @@ function dashboardPage(user, m) {
     active: "home",
     body: `<div class="head-row"><h1>Главная</h1>${m.canEdit ? '<button type="button" class="btn primary" data-open="new">Создать сделку</button>' : ""}</div>
 ${m.canEdit ? `<details class="panel launch-panel" id="new"${m.form ? " open" : ""}><summary><h2>Новая сделка</h2></summary>${newDealForm(m.form)}</details>` : ""}
-${m.canEdit || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) : ""}
+${require("./views-service").queuePanel(m.queue,user,true)}
+${(m.canEdit&&!m.queue.length) || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) : ""}
 <h2 class="tiles-title">Сделки портала</h2>
 <div class="tiles4 tiles6">
   ${tile("В работе до выдачи", pipe.length, `${mln(sum(pipe))} · заявка — договор`, "/deals/list?set=pipe")}
-  ${tile("Заключено за месяц", won.length, `${won.length ? `${mln(sum(won))} · ` : ""}переход на «Договор» с 1 по ${today}`, "/deals/list?set=contract")}
+  ${tile("Заключено за месяц", won.length, `${won.length ? `${mln(sum(won))} · ` : ""}по дате подписи с 1 по ${today}`, "/deals/list?set=contract")}
   ${tile(`Дольше ${DF.STUCK_DAYS} дней на стадии`, stuck.length, "до выдачи; самые долгие — первыми", "/deals/list?set=stuck&sort=days")}
   ${tile("Просроченные задачи", m.lateTasks ?? 0, `по всем сделкам${m.myLate ? ` · мои: ${m.myLate}` : ""}`, "/tasks?all=1")}
   ${tile("В мониторинге", mon.length, `сделок · ${mln(sum(mon))}`, "/deals/list?stage=monitoring")}
-  ${tile("В просрочке", over.length, `сделок до 30 и свыше 30 дней · ${mln(sum(over))}`, "/deals/list?set=overdue")}
+  ${tile("В просрочке", m.lateContracts.length, `договоров · ${esc(m.debt)}`, "/contracts?status=late")}
 </div>
 <div class="dash">
   <section class="panel wide">
@@ -108,7 +109,7 @@ ${m.canEdit || m.myTasks?.length ? VT.myTasksPanel(m.myTasks || [], m.canEdit) :
 function dealCard(d, canEdit, task) {
   const days = daysAgo(d.stage_at || d.created_at);
   const due = task && ["overdue", "today"].includes(taskStatus(task)) ? VT.cardTask(task) : "";
-  const signal = d.outcome ? `<span class="small refused-reason">Отказ: ${esc(d.outcome_reason)}</span>`
+  const signal = d.signed?`<span>Подписан №${esc(d.contractNumber)}</span>`:d.outcome ? `<span class="small refused-reason">Отказ: ${esc(d.outcome_reason)}</span>`
     : d.stop_factor && PIPE.includes(d.stage) ? `<span class="small refused-reason">Стоп-фактор</span>`
     : due || (DF.SETS.stuck.test(d) ? `<span class="small ktask stuck">${days} ${plural(days, "день", "дня", "дней")} на стадии</span>` : "");
   return `<a class="kcard${d.demo ? " demo" : ""}" href="/deals/${d.id}" data-id="${d.id}"${canEdit && !d.outcome ? ' draggable="true"' : ""}${d.demo ? ' title="Условная сделка"' : ""}>
@@ -120,12 +121,12 @@ function dealCard(d, canEdit, task) {
 }
 
 function dealsBoard(user, m) {
-  const live = active(m.deals), refused = m.deals.filter((d) => d.outcome && !d.archived_at);
+  const live = m.deals.filter(d=>!d.archived_at && !d.outcome && (!d.signed||m.f?.status==="signed"||m.f?.set==="contract")), refused = m.deals.filter((d) => d.outcome && !d.archived_at);
   const cols = STAGES.map((st) => {
     const ds = live.filter((d) => d.stage === st.id);
     return `<section class="kcol ${st.status}" id="${st.id}" data-stage="${st.id}">
   <header><h2>${esc(st.title)}</h2><span class="muted small">${ds.length}${ds.length ? ` · ${mln(sum(ds))}` : ""}</span>${st.status === "working" ? "" : `<span class="badge muted">${STATUS[st.status]}</span>`}</header>
-  <div class="kdrop">${ds.map((d) => dealCard(d, m.canEdit, m.nextTasks?.get(d.id))).join("") || '<p class="kempty muted small">Нет сделок</p>'}</div>
+  <div class="kdrop">${ds.map((d) => dealCard(d, m.canEdit && !d.signed, m.nextTasks?.get(d.id))).join("") || '<p class="kempty muted small">Нет сделок</p>'}</div>
 </section>`;
   }).join("");
   return layout({
@@ -359,7 +360,7 @@ function refuseForm(d, stop, form = {}) {
 function dealPage(user, m) {
   const d = m.deal;
   const i = STAGES.findIndex((s) => s.id === d.stage);
-  const next = FORWARD.includes(d.stage) && d.stage !== "monitoring" ? STAGES[i + 1] : null;
+  const next = !m.sale && d.stage!=="contract" && FORWARD.includes(d.stage) && d.stage !== "monitoring" ? STAGES[i + 1] : null;
   // события после выдачи: отдельные кнопки с подтверждением, не главное действие
   const title = (id) => STAGES.find((s) => s.id === id).title;
   const event = (to, label, effect) => `<button type="submit" formnovalidate name="stage" value="${to}" data-confirm="${esc(`${label}: сделка «${d.title}» перейдёт на стадию «${title(to)}». ${effect}`)}">${label}</button>`;
@@ -369,7 +370,7 @@ function dealPage(user, m) {
     overdue_30plus: [event("monitoring", "Задолженность урегулирована", "Она вернётся в мониторинг.")],
   }[d.stage] || [];
   const stop = d.stop_factor && !d.outcome && PIPE.includes(d.stage);
-  const ed = m.canEdit && !d.archived_at; // сделка в архиве — только просмотр и возврат
+  const ed = m.canEdit && !d.archived_at && !m.sale; // сделка в архиве — только просмотр и возврат
   // инструменты стадии — второстепенные; главная кнопка одна: «Перевести на стадию …» (или «Оформить отказ» при
   // стоп-факторе), а после выдачи, где перехода «дальше» нет, — карточка клиента в мониторинге
   const actions = [];
@@ -398,13 +399,15 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
     ${d.cls ? `<p>Класс кредитоспособности: ${clsBadge(d.cls)}${d.note ? ` <span class="muted small">${esc(d.note)}</span>` : ""}</p>` : d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}
+    ${m.sale?`<p>Подписан договор №${esc(m.sale.number)} от ${esc(m.sale.signed)}${m.saleVisible?` · <a href="/contracts/${m.sale.id}">Открыть договор</a>`:""}</p>`:
+      ed && d.stage==="contract" && !d.outcome? d.client_id && (m.clientRec?.inn||m.clientRec?.client_code)?`<a class="btn primary" href="/clients/${d.client_id}/contracts?deal=${d.id}">Подтвердить подписание</a>`:d.client_id?`<a href="/clients/${d.client_id}">Указать ИНН клиента для подписания</a>`:"Укажите клиента в данных сделки.":""}
     ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
     ${ed && d.outcome ? `<form class="move" method="post" action="/deals/${d.id}/reopen"><button type="submit" data-confirm="${esc(`Вернуть сделку «${d.title}» в работу? Она снова появится на стадии «${st.title}» и в счётчиках.`)}">Вернуть в работу</button></form>` : ""}
     ${stop && ed ? refuseForm(d, stop, m.refuse) : ""}
     ${ed && !d.outcome && (next || events.length) ? `<form class="move" method="post" action="/deals/${d.id}/stage">
       ${next ? `<button${stop ? "" : ' class="primary"'} type="submit" formnovalidate name="stage" value="${next.id}">Перевести на стадию «${esc(next.title)}» →</button>` : ""}${events.join("")}
     </form>` : ""}
-    ${ed ? `<details class="more"${m.refuse?.error ? " open" : ""}><summary>Ещё действия</summary>
+    ${ed && !m.sale ? `<details class="more"${m.refuse?.error ? " open" : ""}><summary>Ещё действия</summary>
     ${d.outcome ? "" : `<form class="move" method="post" action="/deals/${d.id}/stage">
       <label>Другая стадия <select name="stage_any" required><option value="">— другая стадия —</option>${STAGES.filter((s) => s.id !== d.stage).map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join("")}</select></label>
       <button type="submit" name="stage" value="__any" data-confirm="${esc(`Перевести сделку «${d.title}» со стадии «${st.title}» на «{select}»? Это шаг вне обычного порядка стадий; он попадёт в историю и в счётчики главной.`)}">Сменить</button>
@@ -414,6 +417,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     </details>` : ""}
   </section>
   ${m.canEdit && d.archived_at ? archiveZone(d) : ""}
+  ${require("./views-service").panel(m.work)}
   ${m.tasks ? VT.dealTasks(d, {...m,canEdit:m.canTask}) : ""}
   ${feed(d, m)}
 </div>
@@ -427,4 +431,4 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
   });
 }
 
-module.exports = { dashboardPage, dealsBoard, dealPage, ASSETS, REFUSAL_REASONS };
+module.exports = { newDealForm, dashboardPage, dealsBoard, dealPage, ASSETS, REFUSAL_REASONS };

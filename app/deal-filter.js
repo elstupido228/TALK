@@ -3,7 +3,7 @@
 const { norm } = require("./clients");
 const STAGES = require("./stages");
 
-const STATUSES = { active: "В работе", refused: "Отказы", archived: "Архив", all: "Все" };
+const STATUSES = { signed:"Подписаны", active: "В работе", refused: "Отказы", archived: "Архив", all: "Все" };
 
 // Наборы для плиток главной: одна функция и для числа на плитке, и для списка, в который ведёт плитка
 const STUCK_DAYS = 14;
@@ -13,7 +13,7 @@ const monthName = (now = Date.now()) => new Date(now).toLocaleDateString("ru-RU"
 const SETS = {
   pipe: { title: "в работе до выдачи (заявка — договор)", test: (d) => statusOf(d) === "active" && PIPE.includes(d.stage) },
   stuck: { title: `дольше ${STUCK_DAYS} дней на одной стадии до выдачи`, test: (d) => SETS.pipe.test(d) && Date.now() - (d.stage_at || d.created_at) > STUCK_DAYS * 86400000 },
-  contract: { title: "заключены в этом месяце (переход на «Договор»)", test: (d) => (d.contract_at || 0) >= monthStart() },
+  contract: { title: "подписаны в этом месяце", test: d => !!d.signed && Date.parse(d.signed+"T00:00:00+03:00")>=monthStart() },
   overdue: { title: "в просрочке (до 30 и свыше 30 дней)", test: (d) => ["overdue_30", "overdue_30plus"].includes(d.stage) },
 };
 const SORTS = { activity: "Активность", client: "Клиент", stage: "Стадия", amount: "Сумма", days: "Дней на стадии", task: "Следующая задача", owner: "Ответственный" };
@@ -24,8 +24,8 @@ function parseFilter(url) {
     q: g("q").slice(0, 100),
     owner: /^(me|\d+)$/.test(g("owner")) ? g("owner") : "",
     stage: STAGES.some((s) => s.id === g("stage")) ? g("stage") : "",
-    status: STATUSES[g("status")] ? g("status") : "active",
-    set: SETS[g("set")] ? g("set") : "",
+    status: g("set")==="contract"?"signed": Object.hasOwn(STATUSES,g("status")) ? g("status") : "active",
+    set: Object.hasOwn(SETS,g("set")) ? g("set") : "",
     sort: SORTS[g("sort")] ? g("sort") : "activity",
     dir: g("dir") === "asc" ? "asc" : g("dir") === "desc" ? "desc" : "",
   };
@@ -35,14 +35,14 @@ function parseFilter(url) {
 const matches = (d, q) => {
   if (!q) return true;
   const s = norm(q), digits = q.replace(/\D/g, "");
-  return norm(d.title).includes(s) || norm(d.comment).includes(s) || norm(d.note).includes(s) || (digits.length >= 3 && (d.inn || "").includes(digits)) || (/^№?\s*\d+$/.test(q) && String(d.id) === digits);
+  return norm(d.title).includes(s) || norm(d.comment).includes(s) || norm(d.note).includes(s) || (!/[a-zа-яё]/i.test(q) && digits.length >= 3 && (d.inn || "").includes(digits)) || (/^№?\s*\d+$/.test(q) && String(d.id) === digits);
 };
-const statusOf = (d) => (d.archived_at ? "archived" : d.outcome ? "refused" : "active");
+const statusOf = (d) => (d.signed ? "signed" : d.archived_at ? "archived" : d.outcome ? "refused" : "active");
 
 function filterDeals(ds, f, userId) {
   const owner = f.owner === "me" ? userId : f.owner ? Number(f.owner) : null;
   const set = SETS[f.set];
-  return ds.filter((d) => (f.status === "all" || statusOf(d) === f.status) && (!f.stage || d.stage === f.stage) && (!owner || d.owner_id === owner) && (!set || set.test(d)) && matches(d, f.q));
+  return ds.filter((d) => (f.set==="contract" || f.status === "all" || statusOf(d) === f.status) && (!f.stage || d.stage === f.stage) && (!owner || d.owner_id === owner) && (!set || set.test(d)) && matches(d, f.q));
 }
 
 // tasks — Map(deal_id → ближайшая открытая задача)

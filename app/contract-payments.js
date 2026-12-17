@@ -80,7 +80,7 @@ function paymentsStore(db,model) {
         if(!oldest && sum>paid)oldest=x.due;
       }
     }
-    const totals={version:current.version,day,total:sum,paid,overdue:Math.max(0,due-paid),balance:Math.max(0,sum-paid),dpd:oldest?time-F.dnum(oldest):0};
+    const totals={oldest:oldest||null,version:current.version,day,total:sum,paid,overdue:Math.max(0,due-paid),balance:Math.max(0,sum-paid),dpd:oldest?time-F.dnum(oldest):0};
     if(summary)return totals;
     const rub=x=>({...x,contract:row.id,amount:x.amount/100});
     const idx=F.prepare({today:day,clients:[{client:row.client_id,since:row.signed}],

@@ -78,7 +78,7 @@ function processPage(user) {
     user,
     active: "process",
     body: `<h1>Схема процесса: жизненный цикл сделки</h1>
-<p class="lead">Семь стадий от заявки до работы с просрочкой. В прототипе работают три — <b>заявка</b> (сделки и канбан), <b>оценка клиента</b> и <b>мониторинг</b>,
+<p class="lead">Восемь стадий на доске продаж. Подписание подтверждается отдельно. Для сопровождения откройте <a href="/contracts">Договоры</a>. Ниже показаны модули,
 их карточки ведут в модули. Остальные стадии — в разработке: показано, как они будут устроены.</p>
 <ol class="ribbon">
 ${cards}
@@ -209,11 +209,12 @@ document.getElementById("toCalc").onclick = () => {
     const portal = `<h2>Сделки в портале</h2>${pd.length
       ? `<ul class="plain">${pd.map((d) => `<li><a href="/deals/${d.id}">Сделка №${d.id}</a> — ${esc(stageName(d))}${d.amount_mln ? `, ${nf(d.amount_mln)} млн руб.` : ""}${d.asset ? `, ${esc(d.asset)}` : ""}</li>`).join("")}</ul>${pc ? `<p><a href="/clients/${pc.id}">Карточка клиента «${esc(pc.name)}» →</a></p>` : ""}`
       : `<p class="muted">По этому ИНН сделок в портале нет.${can(user, "deals.edit") ? ` <a href="/?inn=${esc(m.inn)}#new">Создать сделку</a>` : ""}</p>`}`;
-    const sides = `${portal}<h2>Другие источники</h2><p class="muted small">Контур.Фокус, СПАРК и 1С подключены только интерфейсом: ответы условные.</p>
+    const registered=(m.portal?.contracts||[]).map(c=>`<a class="ct-row" href="/contracts/${c.id}">Договор № ${esc(c.number)} · ${esc(c.signed)}</a>`).join("");
+    const sides = `${portal}${registered}<h2>Другие источники</h2><p class="muted small">Контур.Фокус, СПАРК и 1С подключены только интерфейсом: ответы условные.</p>
 <div class="grid2">
 ${sb("Контур.Фокус", side.kontur, (d) => `<p>Арбитраж (ответчик, 12 мес.): ${d.arbitration.as_defendant_12m} дел на ${nf(d.arbitration.sum_mln)} млн руб.</p><p>Исполнительные производства: ${d.fssp.open}</p>${d.flags.length ? `<p>${d.flags.map(esc).join("; ")}</p>` : ""}`)}
 ${sb("СПАРК", side.spark, (d) => `<p>Должная осмотрительность: ${d.due_diligence_index} · платёжная дисциплина: ${d.payment_discipline_index} · финансовый риск: ${d.financial_risk_index}</p>`)}
-${sb("1С", side.onec, (d) => `<p>${d.contracts.map((c) => `${esc(c.number)} — ${esc(c.asset)}, ${nf(c.amount_mln)} млн руб.${c.overdue_days ? `, просрочка ${c.overdue_days} дн.` : ""}`).join("<br>")}</p>`)}
+${registered?"":sb("1С", side.onec, (d) => `<p>${d.contracts.map((c) => `${esc(c.number)} — ${esc(c.asset)}, ${nf(c.amount_mln)} млн руб.${c.overdue_days ? `, просрочка ${c.overdue_days} дн.` : ""}`).join("<br>")}</p>`)}
 </div>`;
     body = card + fin + sides;
   }
