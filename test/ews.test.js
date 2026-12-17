@@ -151,6 +151,7 @@ test("шаблон и пример выгрузки — файлы xlsx с Conte
     assert.ok(!home.includes(r.dataset));
   }
   assert.strictEqual(b.label, "upload");
+  for(const table of ["contracts","contract_snapshots"])assert.strictEqual(db.prepare("SELECT count(*) n FROM "+table).get().n,0);
   assert.deepStrictEqual(b.clients.map((c) => [c.client, c.score, c.zone]), a.clients.map((c) => [c.client, c.score, c.zone]));
   // чужая выгрузка не видна
   assert.strictEqual((await get(`/api/ews/portfolio?dataset=${r.dataset}`, "admin")).status, 404);

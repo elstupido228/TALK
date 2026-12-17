@@ -97,6 +97,9 @@ function createApp(db, opts = {}) {
   const org=require("./organization").organization(db,opts.demo ?? process.env.TALK_STAGING_DEMO==="1");
   org.seed(deals);
   const contracts=require("./contracts").registerStore(db);
+  const {paymentsStore,lines}=require("./contract-payments");
+  const ledger=paymentsStore(db,ews.model);
+  const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
@@ -399,6 +402,36 @@ function createApp(db, opts = {}) {
         if(!user.visible(d) || (req.method==="POST" && !(user.permits("edit",d)||api[2]==="class" && user.permits("review",d))))return forbidden();
       }
     }
+    const snapshot=p.match(/^\/(api\/)?contracts\/(\d+)\/payments$/);
+    if(snapshot && user){
+      const api=!!snapshot[1],row=contracts.find(+snapshot[2]);
+      if(!row || !contracts.visible(user,row) || !can(user,"pages.view"))
+        return api?H.sendJson(res,404,{error:"Договор не найден."}):forbidden();
+      if(req.method==="GET" && api)return H.sendJson(res,200,ledger.read(row));
+      if(req.method!=="POST" || !canLoad(user,row))return forbidden();
+      let values;
+      try{
+        let input;
+        if(api){
+          try{input=JSON.parse((await H.readBody(req)).toString("utf8"));}
+          catch{return H.sendJson(res,400,{error:"Проверьте JSON."});}
+        }else{
+          values=await H.readForm(req);
+          input={version:Number(values.version),full:values.full==="yes",schedule:lines(values.schedule,"due"),payments:lines(values.payments,"date")};
+        }
+        const saved=ledger.save(row,user,input);
+        if(api)return H.sendJson(res,200,saved);
+        return done(res,"/contracts/"+row.id+"?version="+saved.version+"#payments",saved.repeat?"Данные уже учтены.":"График и поступления сохранены.");
+      }catch(e){
+        if(!e.status)throw e;
+        if(api)return H.sendJson(res,e.status,{error:e.message});
+        const deal=row.deal_id && deals.get(row.deal_id);
+        return H.send(res,e.status,contractView.page(user,clients.get(row.client_id),{
+          row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null,
+          ledger:ledger.read(row),write:true,values,error:e.message
+        }));
+      }
+    }
     // API: без входа — 401 в JSON, а не перенаправление
     if (p.startsWith("/api/")) {
       if (!user) return H.sendJson(res, 401, { error: { code: "unauthorized", message: "Требуется вход." } });
@@ -614,7 +647,8 @@ function createApp(db, opts = {}) {
         if(!contracts.visible(user,row) || req.method!=="GET")return forbidden();
         const deal=row.deal_id && deals.get(row.deal_id);
         return H.send(res,200,contractView.page(user,clients.get(row.client_id),{
-          row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null
+          row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null,
+          ledger:ledger.read(row),write:canLoad(user,row)
         }));
       }
       const values=req.method==="POST"?await H.readForm(req):null;

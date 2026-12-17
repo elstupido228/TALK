@@ -22,12 +22,60 @@ async function setup(t,demo){
     assert.equal(r.status,303);
     const cookie=r.headers.get("set-cookie").split(";")[0];
     return async(path,body)=>{
-      const r=await fetch(base+path,{redirect:"manual",headers:{cookie,origin:base},...(body?{method:"POST",body:new URLSearchParams(body)}:{})});
+      const r=await fetch(base+path,{redirect:"manual",headers:{cookie,origin:base},...(body?{method:"POST",body:typeof body==="string"?body:new URLSearchParams(body)}:{})});
       return {code:r.status,text:await r.text()};
     };
   };
   return {db,query,one,org,login,base};
 }
+
+test("График и платежи — атомарность, кратность, полномочия и сверка EWS",async t=>{
+  const {db,one,login,org}=await setup(t,true);
+  const req=await login();
+  const f={number:"Д-1",signed:"2025-12-10",deal:"none",items:"Тягач",amount:"100000"};
+  for(const number of ["Д-1","Д-2"])assert.equal((await req("/clients/3/contracts",{...f,number})).code,303);
+  const path="/api/contracts/1/payments";
+  const first={date:"2025-12-17",amount:"20000.00"};
+  const payload={version:0,full:true,schedule:[{due:"2025-12-15",amount:"100000.00"}],payments:[first,first]};
+  const post=patch=>req(path,JSON.stringify({...payload,...patch}));
+  assert.equal((await req("/api/contracts/9999/payments",JSON.stringify(payload))).code,404);
+  assert.equal((await post({full:false})).code,400);
+  assert.equal((await post({})).code,200);
+  assert.deepEqual(JSON.parse((await post({})).text),{version:1,repeat:true});
+  const before=JSON.parse((await req(path)).text);
+  assert.equal(before.balance,6000000);
+  assert.equal(before.payments.length,2);
+  assert.equal(JSON.parse((await req("/api/contracts/2/payments")).text).version,0);
+  assert.equal((await post({version:1,payments:[first,{...first,amount:"1.012"}]})).code,400);
+  assert.equal((await post({payments:[]})).code,409);
+  assert.deepEqual(JSON.parse((await req(path)).text),before);
+  const model=require("../seed/ews/data/model.json"), F=require("../seed/ews/features");
+  const ledger=require("../app/contract-payments").paymentsStore(db,model);
+  const day="2025-12-31",time=F.dnum(day);
+  const snapshot=ledger.read(one("SELECT * FROM contracts WHERE id=1"),day);
+  const idx=F.prepare({today:day,clients:[{client:"X",since:f.signed}],contracts:[{client:"X",contract:"A",date:f.signed}],
+    schedule:[{contract:"A",due:"2025-12-15",amount:100000}],payments:[first,first].map(p=>({...p,contract:"A"})),events:[],reports:[]});
+  const cl=idx.clients.get("X");
+  assert.equal(snapshot.dpd,16);
+  assert.equal(snapshot.ewsDpd,F.clientDpd(cl,time));
+  assert.equal(snapshot.score,F.score(model,F.features(idx,cl,time)).score);
+  const keyed={...first,id:"P-3"};
+  assert.equal((await post({version:1,payments:[first,first,keyed,keyed]})).code,200);
+  assert.equal(JSON.parse((await req(path)).text).balance,4000000);
+  assert.equal((await post({version:2,payments:[{...keyed,amount:"1"}]})).code,409);
+  assert.equal(one("SELECT count(*) n FROM contract_snapshots").n,2);
+  const form={version:"0",full:"yes",schedule:"15.12.2025 100000,00",payments:"17.12.2025 99999,99"};
+  assert.equal((await req("/contracts/2/payments",{...form,payments:"17.12.2025 20 000"})).code,400);
+  assert.equal((await req("/contracts/2/payments",form)).code,303);
+  const tiny=JSON.parse((await req("/api/contracts/2/payments")).text);
+  assert.equal(tiny.balance,1);
+  assert.equal(tiny.ewsDpd,0);
+  assert.equal((await req("/contracts/2/payments",{...form,schedule:"не дата"})).code,400);
+  await req("/roles",{op:"view",assignment:org.active().find(a=>a.role==="director").id});
+  assert.equal((await req(path)).code,200);
+  assert.equal((await post({})).code,403);
+  assert.equal((await req("/contracts/2/payments",form)).code,403);
+});
 
 test("Два договора, два предмета, новая заявка и повтор регистрации",async t=>{
   const {db,one,login,org}=await setup(t,true);

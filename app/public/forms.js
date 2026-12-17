@@ -25,7 +25,7 @@
     t.onmouseleave = () => (timer = setTimeout(() => t.remove(), 3000));
   }
 
-  const draftKey = (f) => "draft:" + location.pathname + ":" + f.getAttribute("action");
+  const draftKey = (f) => "draft:" + location.pathname + ":" + f.getAttribute("action") + (f.dataset.snapshot || "");
   const fields = (f) => [...f.elements].filter((e) => e.name && e.type !== "hidden" && e.tagName !== "BUTTON");
   const store = (f) => { try { sessionStorage.setItem(draftKey(f), JSON.stringify(Object.fromEntries(fields(f).map((e) => [e.name, e.value])))); } catch (e) {} };
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
@@ -126,7 +126,7 @@
     const restore = () => { buttons.forEach((x) => (x.disabled = false)); if (b?.dataset.label) b.textContent = b.dataset.label; f.removeAttribute("aria-busy"); };
     try {
       const r = await fetch(f.action, { method: "POST", body, signal: ctl.signal });
-      if (r.redirected) { forget(f); leaving = true; location.href = r.url; return; }
+      if (r.redirected) { forget(f); leaving = true; if (f.dataset.snapshot && r.url.split("#")[0] === location.href.split("#")[0]) location.reload(); else location.href = r.url; return; }
       if (r.status >= 500) { restore(); return netError(f, `Сервер ответил ошибкой (${r.status}) — изменения не сохранены. Введённое осталось в форме, повторите отправку.`); }
       // ответ с ошибкой ввода, конфликтом или отказом в доступе — новое содержимое страницы, адрес прежний
       const doc = new DOMParser().parseFromString(await r.text(), "text/html");
@@ -147,6 +147,8 @@
   // «Отмена» (data-cancel): вернуть значения формы, забыть черновик, свернуть блок.
   // Кнопка data-open="<id>": раскрыть форму на этой же странице и поставить курсор в первое поле.
   document.addEventListener("click", (e) => {
+    const discard=e.target.closest("[data-reload-pay]");
+    if(discard && confirm("Отменить введённые изменения?")) { forget(discard.form); leaving=true; location.reload(); return; }
     const opener = e.target.closest("[data-role-open]");
     if (opener) document.getElementById(opener.dataset.roleOpen)?.showModal();
     if (e.target.closest("[data-role-close]")) e.target.closest("dialog").close();

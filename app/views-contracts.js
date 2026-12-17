@@ -14,7 +14,8 @@ function summary(c,m) {
     `<p class="muted">Подписанных договоров пока нет.</p>`}
   </section>`;
 }
-function page(user,c,{row,items,deal,options=[],values:v={},error}) {
+function page(user,c,m) {
+  const {row,items,deal,options=[],values:v={},error}=m;
   const title=row?"Договор № "+row.number:"Регистрация договора";
   const back=`/clients/${c.id}#contracts`;
   return layout({title,user,active:"clients",body:`<div class="ct ct-page">
@@ -26,7 +27,7 @@ function page(user,c,{row,items,deal,options=[],values:v={},error}) {
       ${deal?`<a class="ct-back" href="/deals/${deal.id}">Сделка №${deal.id}</a>`:row.deal_id?"":"<p class='muted'>Без исходной сделки</p>"}
       <h2>Предметы лизинга · ${items.length}</h2>
       <ol>${items.map(name=>`<li>${esc(name)}</li>`).join("")}</ol>
-    </section>`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
+    </section>${require("./views-payments").paymentsPanel(m,money,date)}`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
       ${error?`<p class="ferr" role="alert">${esc(error)}</p>`:""}
       <label>Исходная сделка<select name="deal" required>
         ${options.length?'<option value="" disabled selected>Выберите вариант</option>':""}
