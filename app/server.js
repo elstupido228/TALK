@@ -20,7 +20,7 @@ const VT = require("./views-tasks");
 const VL = require("./views-list");
 const DF = require("./deal-filter");
 const STAGES = require("./stages");
-const { createTasks, today: taskToday } = require("./tasks");
+const { createTasks, today: taskToday, addDays: shiftDay } = require("./tasks");
 const { createFiles, sizeText } = require("./files");
 const { createConnectors } = require("./connectors/core");
 const CONNECTORS = [require("./connectors/cbr"), require("./connectors/dadata"), require("./connectors/fin"), ...require("./connectors/sandboxes")];
@@ -137,16 +137,35 @@ function createApp(db, opts = {}) {
   // ближайшая открытая задача по каждой сделке (для карточек канбана)
 
   async function homeModel(user) {
-    // Ставка ЦБ не задерживает главную: сохранённое значение — сразу, обновление — в фоне (результат попадёт в кэш
-    // к следующему открытию). Без сохранённого значения ждём источник не дольше 1,5 с.
-    const fresh = connectors.call("cbr", "key-rate", {}, { userId: user.id }).catch(() => null);
-    const keyRate = connectors.peek("cbr", "key-rate", {}) || (await Promise.race([fresh, new Promise((r) => setTimeout(() => r(null), 1500))]));
+    const assigned=Object.keys(require("./organization").roles).filter(user.hasRole);
+    const role=user.full?null:user.viewRole||(assigned.length===1?assigned[0]:null);
+    const common={role,canEdit:can(user,"deals.edit")};
+    if(role==="admin"&&user.permits("manage")){
+      const active=org.active();
+      return {...common,access:{people:new Set(active.map(a=>a.employee)).size,assignments:active.length,
+        units:org.all("SELECT count(*) n FROM org_units")[0].n,
+        exceptions:org.all("SELECT count(DISTINCT subject) n FROM grants WHERE subject LIKE 'staff:%'")[0].n}};
+    }
+    let keyRate;
+    if(!role||role==="manager"||role==="sales"){
+      const fresh=connectors.call("cbr","key-rate",{},{userId:user.id}).catch(()=>null);
+      keyRate=connectors.peek("cbr","key-rate",{})||await Promise.race([fresh,new Promise(r=>setTimeout(r,1500))]);
+    }
     const registered=contracts.all(user);
-    const lateContracts=registered.map(c=>ledger.read(c,undefined,true)).filter(l=>l.overdue);
+    const portfolio=registered.map(c=>({...c,ledger:ledger.read(c,undefined,true)}));
+    let comparison;
+    if(role==="director"){
+      const day=shiftDay(taskToday(),-7);
+      comparison={day,changes:portfolio.filter(c=>c.ledger.version).map(c=>{
+        const before=c.signed<=day?ledger.read(c,day,true).overdue:0;
+        return {id:c.id,number:c.number,delta:c.ledger.overdue-before};
+      })};
+    }
+    const lateContracts=portfolio.map(c=>c.ledger).filter(l=>l.overdue);
     const team=user.full||["head","sales","director","admin"].some(user.hasRole);
     const late=user.inbox.filter(t=>t.due&&t.due<taskToday());
     const queue=user.inbox.filter(t=>team||t.assignee_id===user.id);
-    return {queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), canEdit: can(user, "deals.edit"), team,lateTasks:late.length,myLate:late.filter(t=>t.assignee_id===user.id).length };
+    return {...common,comparison,portfolio,queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: role?null:portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), team,lateTasks:late.length,myLate:late.filter(t=>t.assignee_id===user.id).length };
   }
 
   // Поля сделки из формы (запуск и правка). Ошибка — {status: 400, field}
@@ -291,7 +310,7 @@ function createApp(db, opts = {}) {
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
     "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tasks:u.inbox, done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))})), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))})), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],

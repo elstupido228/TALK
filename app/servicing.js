@@ -113,7 +113,7 @@ function servicing(db,contracts,ledger,org){
       const l=ledger.read(c,undefined,true),s=state(u,"contract",c,l);
       const label=c.name+" · № "+c.number,href="/contracts/"+c.id+"#work";
       const item=(text,who=c.owner_id,deadline=null,kind="debt")=>add(label,href,text,who,deadline,kind);
-      if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА":"Ожидает приёма в СПА",s.route.owner);
+      if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА · "+money(l.overdue):"Ожидает приёма в СПА",s.route.owner);
       else if(s.status==="accepted")item(l.overdue?"В работе СПА · "+money(l.overdue):"Подтвердить возврат");
       else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
       else if(s.needs)item("Связаться с клиентом · "+money(l.overdue));

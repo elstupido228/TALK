@@ -618,3 +618,19 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
   .unified .todo-list li.todo {gap:2px}
   .unified .ttext a {display:inline-flex; align-items:center; min-height:44px}
 }
+
+.role-home { display:grid; gap:16px; margin-top:16px; grid-template-columns:minmax(0,1fr) }
+.role-home :is(.panel,.tiles4) { margin:0; min-width:0; grid-column:1/-1 }
+.role-home .ct-row { min-height:48px; text-decoration:none; overflow-wrap:anywhere }
+.role-home .ct-row:hover { text-decoration:underline }
+.role-home .ct-row b { font-size:14px; font-weight:500; color:var(--muted) }
+.role-home .tile { overflow-wrap:anywhere; min-width:0 }
+.role-home .tile small { font-size:14px }
+.role-home a:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media(max-width:560px){
+  .role-home .tiles4 { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .role-home .tile:last-child:nth-child(odd) {grid-column:1/-1}
+}
+
+.role-home summary { min-height:44px; padding:11px 0; cursor:pointer; color:var(--accent) }
+.role-home summary:focus-visible { outline:2px solid var(--accent) }

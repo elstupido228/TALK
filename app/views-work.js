@@ -48,6 +48,9 @@ function newDealForm(form = {}) {
 
 // m: {deals, summary, keyRate, canEdit}
 function dashboardPage(user, m) {
+  const header=`<div class="head-row"><h1>Главная</h1>${m.canEdit ? '<button type="button" class="btn primary" data-open="new">Создать сделку</button>' : ""}</div>
+${m.canEdit ? `<details class="panel launch-panel" id="new"${m.form ? " open" : ""}><summary><h2>Новая сделка</h2></summary>${newDealForm(m.form)}</details>` : ""}`;
+  if(m.role)return layout({title:"Главная",user,active:"home",body:header+require("./views-home").workspace(user,m)});
   const D = active(m.deals), s = m.summary, z = s.zones;
   const by = (ids) => D.filter((d) => ids.includes(d.stage));
   const mon = by(["monitoring"]), over = by(OVERDUE);
@@ -63,8 +66,7 @@ function dashboardPage(user, m) {
     title: "Главная",
     user,
     active: "home",
-    body: `<div class="head-row"><h1>Главная</h1>${m.canEdit ? '<button type="button" class="btn primary" data-open="new">Создать сделку</button>' : ""}</div>
-${m.canEdit ? `<details class="panel launch-panel" id="new"${m.form ? " open" : ""}><summary><h2>Новая сделка</h2></summary>${newDealForm(m.form)}</details>` : ""}
+    body: `${header}
 ${VT.myTasksPanel(m.queue,user,m.team,m.canEdit)}
 <h2 class="tiles-title">Сделки портала</h2>
 <div class="tiles4 tiles6">
@@ -421,7 +423,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
   ${feed(d, m)}
 </div>
 <div class="deal-side">
-  ${ownerLine(d, m)}
+  <div id="responsible">${ownerLine(d, m)}</div>
   ${ed ? editForm(d, m.form) : ""}
   ${m.files ? docsBlock(d, m, ed) : ""}
   ${d.client_code ? "" : clientBlock(d, m)}

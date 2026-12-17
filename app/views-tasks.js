@@ -53,23 +53,24 @@ function item(t,back){
     ${t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
 }
 function myTasksPanel(list,user,team,canEdit){
-  const shortcuts={admin:["/roles","Роли и права"],analyst:["/deals/list","Заявки на оценку"],monitor:["/contracts?status=late","Договоры с просрочкой"],spa:["/contracts","Договоры СПА"],head:["/tasks?all=1","Задачи подразделения"],sales:["/deals/list?set=pipe","Активные продажи"],director:["/contracts","Портфель договоров"]};
-  const link=shortcuts[user.viewRole],href=team?"/tasks?all=1":"/tasks";
-  if(!list.length&&!link&&!canEdit)return "";
+  const href=team?"/tasks?all=1":"/tasks";
+  if(!list.length&&!canEdit)return "";
   return `<section class="panel wide my-tasks unified">
     <div class="ct-head"><h2>${team?"Задачи сотрудников":"Мои задачи"} · ${list.length}</h2>
     <a class="btn" href="${href}">Все задачи →</a></div>
     ${list.length?`<ul class="todo-list">${list.slice(0,5).map(t=>item(t,"/")).join("")}</ul>`:'<p class="muted">Открытых задач нет.</p>'}
-    ${link&&link[0]!==href?`<a class="btn" href="${link[0]}">${link[1]}</a>`:""}</section>`;
+    </section>`;
 }
 
 function tasksPage(user,m){
-  const back=m.mine?"/tasks":"/tasks?all=1";
-  const list=m.tasks.filter(t=>!m.mine||t.assignee_id===user.id);
-  const done=m.done.filter(t=>!m.mine||t.assignee_id===user.id);
+  const employee=m.mine?user.id:Number.isSafeInteger(m.employee)&&m.employee>0?m.employee:null;
+  const back=m.mine?"/tasks":"/tasks?all=1"+(employee?"&employee="+employee:"");
+  const matches=t=>!employee||t.assignee_id===employee;
+  const list=m.tasks.filter(matches),done=m.done.filter(matches);
   const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
   return layout({title:"Задачи",user,active:"tasks",body:`<h1>Задачи</h1>
 <p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
+${!m.mine&&employee?`<p>${list.length?who(list[0]):"Сотрудник"} · ${list.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
 <div class="dash unified">
 ${list.length?"":'<p class="panel wide">Открытых задач нет.</p>'}
 ${group("Просрочено",list.filter(t=>t.due&&status(t)==="overdue"))}

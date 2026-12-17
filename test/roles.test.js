@@ -394,7 +394,9 @@ test("Договоры — очередь, обещание, приём СПА, 
   assert.equal((await post(1,"refer",{owner:spa})).code,303);
   assert.equal((await post(1,"accept")).code,403);
   await view(6);
-  assert.match((await req("/")).text,/Подтвердить приём/);
+  const pending=(await req("/")).text;
+  assert.match(pending,/Подтвердить приём в СПА · 60\s000/);
+  assert.equal(pending.split("ДЕМО-101").length,2);
   assert.equal((await post(1,"accept")).code,303);
   assert.equal((await post(1,"return")).code,403);
   assert.equal(one("select owner_id from contracts where id=1").owner_id,spa);
@@ -484,4 +486,40 @@ test("Единая очередь — сроки клиента и сделки,
   assert.match((await req("/tasks?all=1")).text,/Уточнить адрес выдачи/);
   await view(6);
   assert.doesNotMatch((await req("/tasks?all=1")).text,/Уточнить адрес выдачи|Согласовать условия/);
+});
+
+test("Восемь рабочих мест — переходы, загрузка, состав и доступ",async t=>{
+  const {db,login,one}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const names=["Текущие заявки","Загрузка подразделения","Продажи по стадиям","Материалы для оценки","Контроль договоров","Договоры СПА","Продажи и исполнение","Сотрудники и доступ"];
+  for(let i=0;i<8;i++){
+    await view(i+1);
+    const home=await req("/");
+    assert.equal(home.code,200);
+    assert.ok(home.text.includes(names[i]),names[i]);
+    assert.doesNotMatch(home.text,/Сделки по стадиям/);
+    const body=home.text.split('class="role-home"')[1].split('</main>')[0];
+    if(i===6){
+      assert.match(body,/Просрочка за неделю/);
+      assert.match(body,/Исключено без графика · 1/);
+      assert.match(body,/\+100\s000,00/);
+    }
+    if(i===7)assert.doesNotMatch(body,/ДЕМО-|В просрочке/);
+    if([3,5].includes(i))assert.doesNotMatch(body,/Заключено за месяц|ДЕМО-103|ДЕМО-101/);
+    if(i===4)assert.doesNotMatch(body,/ДЕМО-103/);
+    for(const [,raw] of body.matchAll(/href="(\/[^"]+)"/g)){
+      const path=raw.replaceAll("&amp;","&").split("#")[0];
+      assert.equal((await req(path)).code,200,names[i]+" "+path);
+    }
+  }
+  await view(2);
+  const id=one("select owner_id from contracts where number='ДЕМО-103'").owner_id;
+  const filtered=await req("/tasks?all=1&employee="+id);
+  assert.match(filtered.text,/ДЕМО-103/);
+  assert.doesNotMatch(filtered.text,/ДЕМО-101/);
+  await view(6);
+  assert.doesNotMatch((await req("/tasks?all=1&employee="+id)).text,/ДЕМО-103/);
+  await view("");
+  assert.match((await req("/")).text,/Сделки по стадиям/);
 });
