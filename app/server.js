@@ -96,12 +96,21 @@ function createApp(db, opts = {}) {
   // исполнители задач — те, кто может вести сделки
   const org=require("./organization").organization(db,opts.demo ?? process.env.TALK_STAGING_DEMO==="1");
   org.seed(deals);
+  const contracts=require("./contracts").registerStore(db);
+  const contractView=require("./views-contracts");
+  const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,signed:!!contracts.byDeal(d.id)}));
+  const contractModel=(u,c)=>({
+    contracts:contracts.list(u,c.id),
+    register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
+      (!u.limited || deals.byClient(c.id).some(d=>u.permits("edit",d)))
+  });
   const visibleDeals = u => deals.list().filter(u.visible);
   const accessibleClient = (u,c,write=false) => {
     if(!c)return false;
     if(!u.limited)return !write || u.permits("edit");
     const linked=deals.byClient(c.id);
-    return write ? linked.length>0 && linked.every(d=>u.permits("edit",d)) : linked.some(u.visible);
+    return write ? linked.length>0 && linked.every(d=>u.permits("edit",d)) :
+      linked.some(u.visible) || contracts.list(u,c.id).length>0;
   };
   const clientsFor=(u,q)=>clients.list(q).filter(c=>accessibleClient(u,c));
   const openTasks=u=>tasks.open().filter(t=>u.taskVisible(t,deals.get(t.deal_id)));
@@ -253,7 +262,7 @@ function createApp(db, opts = {}) {
   const PAGES = {
     // /?inn=…&client_name=… — форма новой сделки с подставленным клиентом (из карточки клиента)
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
-    "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); return VC.clientsPage(u, { q, canEdit: can(u, "deals.edit"), clients: clientsFor(u,q).map((c) => ({ ...c, deals: deals.byClient(c.id).filter(u.visible) })) }); }],
+    "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); return VC.clientsPage(u, { q, canEdit: can(u, "deals.edit"), clients: clientsFor(u,q).map((c) => ({ ...c, deals: clientDeals(u,c) })) }); }],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: "all", stage: "", sort: "", dir: "" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
@@ -495,6 +504,8 @@ function createApp(db, opts = {}) {
             const by = deals.events(deal.id)[0];
             return H.send(res, 409, W.dealPage(user, { ...(await dealModel(user, deal)), form: { values: f, conflict: { fields: clash.map((k) => ({ label: FIELD_LABEL[k], key: k, theirs: deal[k], mine: v[k] })), by: by?.user_name || by?.user_email || "другой пользователь", at: by?.at } } }));
           }
+          if (v.inn !== deal.inn && v.inn && contracts.byDeal(deal.id))
+            return H.send(res,409,V.errorPage(user,409,"Сделка связана с подписанным договором. Изменить клиента нельзя."));
           const changed = deals.edit(deal.id, v, user.id);
           // новый ИНН — другой клиент (найденный или новый); заявке без клиента — клиент по введённому наименованию
           if (changed.includes("inn") && v.inn) deals.setClient(deal.id, clients.ensure({ inn: v.inn, name: `ИНН ${v.inn}`, source: "placeholder" }), user.id);
@@ -593,6 +604,35 @@ function createApp(db, opts = {}) {
       if (!dp[2] && req.method === "GET") return H.send(res, 200, W.dealPage(user, await dealModel(user, deal)));
     }
 
+    const detail=p.match(/^\/contracts\/(\d+)$/);
+    const registration=p.match(/^\/clients\/(\d+)\/contracts$/);
+    if(detail || registration) {
+      if(!user)return H.redirect(res,"/login?next="+encodeURIComponent(p));
+      if(!can(user,"pages.view"))return forbidden();
+      if(detail){
+        const row=contracts.find(+detail[1]);
+        if(!contracts.visible(user,row) || req.method!=="GET")return forbidden();
+        const deal=row.deal_id && deals.get(row.deal_id);
+        return H.send(res,200,contractView.page(user,clients.get(row.client_id),{
+          row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null
+        }));
+      }
+      const values=req.method==="POST"?await H.readForm(req):null;
+      const c=clients.get(+registration[1]);
+      if(!c || !contractModel(user,c).register)return forbidden();
+      const options=deals.byClient(c.id).filter(d=>user.permits("edit",d) && d.stage==="contract" &&
+        !d.archived_at && !d.outcome && !contracts.byDeal(d.id));
+      if(!values)return H.send(res,200,contractView.page(user,c,{options}));
+      try{
+        if(!values.deal)throw Object.assign(new Error("Выберите исходную сделку или входящий портфель."),{status:400});
+        const result=contracts.register(user,c.id,{...values,deal:values.deal==="none"?null:values.deal});
+        return done(res,"/contracts/"+result.id,result.repeat?"Договор уже зарегистрирован.":"Договор зарегистрирован.");
+      }catch(e){
+        if(!e.status)throw e;
+        return H.send(res,e.status,contractView.page(user,c,{options,values,error:e.message}));
+      }
+    }
+
     // Клиент: карточка и правка
     const cp = p.match(/^\/clients\/(\d+)(\/edit)?$/);
     if (cp) {
@@ -603,7 +643,7 @@ function createApp(db, opts = {}) {
       if (!client) return H.send(res, 404, V.errorPage(user, 404, "Клиент не найден."));
       // сведения об организации (DaData, из кэша коннектора) — на карточке клиента всегда, не только в проверке по ИНН
       const party = async () => (client.inn ? (await checkClient(user, client.inn)).party : null);
-      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, party: await party(), deals: deals.byClient(client.id).filter(user.visible), canEdit: accessibleClient(user,client,true) }));
+      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), party: await party(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
       if (cp[2] && req.method === "GET") return H.redirect(res, `/clients/${client.id}`);
       if (cp[2] && req.method === "POST") {
         if (!can(user, "deals.edit")) return H.send(res, 403, V.errorPage(user, 403, "Недостаточно прав."));
@@ -615,7 +655,7 @@ function createApp(db, opts = {}) {
           return done(res, `/clients/${client.id}`, changed.length ? `Сохранено: ${changed.map((k) => L[k]).join(", ")}` : "Изменений нет — данные клиента те же.");
         } catch (e) {
           if (!e.status) throw e;
-          return H.send(res, 400, VC.clientPage(user, { client, party: await party(), deals: deals.byClient(client.id), canEdit: true, form: { values: f, errors: e.errors } }));
+          return H.send(res, 400, VC.clientPage(user, { client, ...contractModel(user,client), party: await party(), deals: clientDeals(user,client), canEdit: true, form: { values: f, errors: e.errors } }));
         }
       }
     }

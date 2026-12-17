@@ -29,6 +29,59 @@ async function setup(t,demo){
   return {db,query,one,org,login,base};
 }
 
+test("Два договора, два предмета, новая заявка и повтор регистрации",async t=>{
+  const {db,one,login,org}=await setup(t,true);
+  const req=await login();
+  const [east,west]=org.active().filter(a=>a.role==="manager");
+  db.prepare("UPDATE deals SET stage='contract',owner_id=? WHERE id=3").run(east.employee);
+  db.exec("UPDATE deals SET client_id=3,inn='0000000003',stage='application' WHERE id=4");
+  const sales=one("SELECT count(*) n FROM deals").n;
+  await req("/roles",{op:"view",assignment:east.id});
+  const post=f=>req("/clients/3/contracts",f);
+  const f={number:"Д-1",signed:"2025-12-10",deal:"3",items:"Тягач\nПрицеп",amount:"4000000,01"};
+  assert.equal((await post({...f,amount:"0"})).code,400);
+  assert.equal((await post({...f,signed:"2025-02-29"})).code,400);
+  assert.equal((await post(f)).code,303);
+  assert.equal((await post(f)).code,303);
+  assert.equal((await post({...f,deal:"none"})).code,303);
+  assert.equal((await post({...f,amount:"200"})).code,409);
+  assert.equal((await post({...f,number:"Д-2",deal:"none",amount:"100",items:"Кран"})).code,303);
+  assert.equal(one("SELECT count(*) n FROM deals").n,sales);
+  assert.equal(one("SELECT count(*) n FROM contracts").n,2);
+  assert.equal(one("SELECT sum(amount) n FROM contracts").n,400010001);
+  assert.equal(one("SELECT count(*) n FROM contract_items").n,3);
+  assert.match((await req("/contracts/1")).text,/Тягач.*Прицеп/);
+  await req("/roles",{op:"view",assignment:west.id});
+  assert.equal((await req("/contracts/1")).code,403);
+  assert.equal((await post(f)).code,403);
+  await req("/roles",{op:"view",assignment:""});
+  const html=(await req("/clients/3")).text.replaceAll("\u00a0"," ");
+  assert.match(html,/4 000 100,01/);
+  assert.match(html,/В работе: <b>1/);
+  assert.equal(one("SELECT stage FROM deals WHERE id=4").stage,"application");
+  assert.equal(one("SELECT count(*) n FROM pragma_foreign_key_check").n,0);
+});
+
+test("Одноимённые клиенты, черновик без клиента, конфликт ключей и повтор схемы",async t=>{
+  const {db,one}=await setup(t,true);
+  const {registerStore}=require("../app/contracts");
+  const store=registerStore(db);
+  const u={id:1,permits:()=>true};
+  const f={number:"Д-3",signed:"2025-12-10",items:"Кран",amount:"100"};
+  db.exec("UPDATE clients SET name='Пример',phone='123456' WHERE id IN (3,4); UPDATE clients SET client_code='S4' WHERE id=4; UPDATE deals SET client_id=NULL WHERE id=1");
+  assert.throws(()=>store.register(u,3,{...f,deal:1}),/Сверьте/);
+  assert.throws(()=>store.register(u,3,f,{code:"S4"}),/Сверьте/);
+  assert.throws(()=>store.register(u,4,f,{inn:"0000000003"}),/Сверьте/);
+  store.register(u,3,f,{externalId:"A"});
+  assert.throws(()=>store.register(u,4,{...f,number:"Д-4"},{externalId:"A"}),/используется/);
+  store.register(u,4,{...f,number:"Д-4"});
+  registerStore(db);
+  assert.equal(store.list(u,3).length,1);
+  assert.equal(store.list(u,4)[0].number,"Д-4");
+  assert.equal(one("SELECT count(*) n FROM client_contacts WHERE phone='123456'").n,2);
+  assert.equal(one("SELECT client_id FROM deals WHERE id=1").client_id,null);
+});
+
 test("Дважды применённая схема, пять категорий, права вне демонстратора",async t=>{
   const {db,org,login,base}=await setup(t,false);
   organization(db,false);

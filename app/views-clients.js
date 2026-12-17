@@ -5,8 +5,8 @@ const STAGES = require("./stages");
 const { layout, fdate } = require("./views");
 
 const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
-const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at);
-const stageTitle = (d) => (d.archived_at ? "Архив" : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
+const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
+const stageTitle = (d) => (d.archived_at ? "Архив" : d.signed ? "Подписан" : d.stage==="contract" && !d.outcome ? "Проверить подпись" : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
 const SOURCE = { manual: "наименование введено вручную", dadata: "наименование из DaData", placeholder: "наименование временное — DaData ещё не ответила" };
 // новая сделка для клиента: форма на главной с подставленными ИНН и наименованием
 const newDealHref = (c) => `/?${new URLSearchParams({ ...(c.inn ? { inn: c.inn } : {}), client_name: c.name })}#new`;
@@ -69,11 +69,12 @@ function clientPage(user, m) {
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
 </form></details>` : ""}
   </section>
-  <section class="panel wide">
+  <section class="panel wide ct-sales">
     <h2>Сделки клиента</h2>
     <p>${a.length ? `В работе: <b>${a.length}</b> на <b>${mln(sum(a))}</b>` : "В работе сделок нет"}${closed ? ` · закрыто или в архиве: ${closed}` : ""}</p>
     ${m.deals.length ? `<div class="scroll"><table class="list-table"><thead><tr><th>Сделка</th><th>Предмет</th><th>Стадия</th><th class="r">Сумма</th></tr></thead><tbody>${m.deals.map((d) => `<tr${d.outcome || d.archived_at ? ' class="muted"' : ""}><td><a href="/deals/${d.id}">Сделка №${d.id}</a></td><td>${esc(d.asset || "—")}</td><td>${esc(stageTitle(d))}</td><td class="r">${mln(d.amount_mln)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Сделок нет.</p>`}
   </section>
+  ${require("./views-contracts").summary(c,m)}
 </div>`,
   });
 }
