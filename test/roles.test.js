@@ -723,3 +723,64 @@ test("Подписанный договор — передача, контрол
   assert.equal((await req(path)).code,403);
   assert.doesNotMatch(await tasks(),/Связатьсясклиентом/);
 });
+
+test("Два обещания — без повторного зачёта, оплата до приёма отменяет направление",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const day=require("../app/tasks").today(),token=()=>require("node:crypto").randomUUID();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const spa=one("select employee from assignments where role='spa'").employee;
+  const post=(kind,fields={})=>req("/contracts/1/work",{kind,token:token(),last:one("select max(id) n from work_events where contract_id=1").n||0,version:1,...fields});
+  const pay=(amount,version)=>req("/contracts/1/receipt",{amount,version,token:token(),date:day});
+  await view(5);
+  assert.equal((await post("promise",{amount:20000,due:day})).code,303);
+  assert.equal((await post("promise",{amount:40001,due:day})).code,400);
+  assert.equal((await post("promise",{amount:40000,due:day})).code,303);
+  assert.equal((await post("refer",{owner:spa,note:"Просрочка"})).code,303);
+  await view(6);
+  assert.equal((await req("/contracts/1")).code,200);
+  await view(5);
+  assert.equal((await pay(25000,1)).code,303);
+  const tasks=(await req("/tasks")).text;
+  assert.equal(tasks.split("Проверить обещание").length,2);
+  assert.match(tasks,/Проверить обещание · 35\s000/);
+  await view(6);
+  assert.equal((await post("accept")).code,409);
+  assert.match((await req("/tasks")).text,/Подтвердить приём в СПА · 35\s000/);
+  await view(5);
+  assert.equal((await pay(35000,2)).code,303);
+  assert.match((await req("/contracts/1")).text,/Просрочка погашена до приёма/);
+  assert.doesNotMatch((await req("/tasks")).text,/Проверить обещание|Ожидает приёма/);
+  await view(6);
+  assert.equal((await post("accept",{version:3})).code,403);
+  assert.equal((await req("/contracts/1")).code,403);
+  assert.equal(one("SELECT count(*) n FROM work_events WHERE kind='cancelReferral'").n,1);
+});
+
+test("Оплата старейшего срока снимает направление, остаток обещания сохраняется",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const day=require("../app/tasks").today(),token=()=>require("node:crypto").randomUUID();
+  const due=n=>new Date(Date.parse(day)-n*86400000).toISOString().slice(0,10);
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where role='spa'").employee;
+  const post=(kind,fields)=>req("/contracts/1/work",{kind,token:token(),last:one("select max(id) n from work_events where contract_id=1").n||0,version:2,...fields});
+  await view(5);
+  const schedule=[{due:due(35),amount:60000},{due:due(10),amount:40000}];
+  const snapshot=(version,amount)=>req("/api/contracts/1/payments",JSON.stringify({
+    version,full:true,schedule,payments:amount?[{date:day,amount}]:[]
+  }));
+  assert.equal((await snapshot(1,0)).code,200);
+  assert.equal((await post("promise",{amount:80000,due:day})).code,303);
+  assert.equal((await post("refer",{owner,note:"35 дней"})).code,303);
+  assert.equal((await snapshot(2,60000)).code,200);
+  assert.match((await req("/tasks")).text,/Проверить обещание · 20\s000/);
+  assert.match((await req("/contracts/1")).text,/Просрочка менее 30 дней · 10 дн/);
+  await view(6);
+  assert.equal((await req("/contracts/1")).code,403);
+  await view(5);
+  assert.equal((await snapshot(3,0)).code,200);
+  assert.match((await req("/tasks")).text,/Проверить направление в СПА/);
+  await view(6);
+  assert.equal((await req("/contracts/1")).code,403);
+});
