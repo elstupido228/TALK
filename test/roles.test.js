@@ -419,10 +419,18 @@ test("Продажи — учитывается сумма подписи, см�
   assert.equal((await req("/api/deals/5/stage",JSON.stringify({stage:"contract"}))).code,409);
   assert.equal((await step("approved",{authority:"Демо",reference:"Решение 12",decided:require("../app/tasks").today()})).code,303);
   assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"contract");
+  assert.match((await req("/tasks")).text,/Подготовить договор/);
+  assert.doesNotMatch((await req("/deals/5")).text,/Подтвердить подписание/);
+  assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-06",signed:require("../app/tasks").today(),amount:58000000,items:"Техника"})).code,409);
+  const token=require("node:crypto").randomUUID();
+  for(let i=0;i<2;i++)assert.equal((await step("handoff",{token})).code,303);
+  assert.equal(one("SELECT count(*) n FROM work_events WHERE deal_id=5 AND kind='handoff'").n,1);
+  assert.match((await req("/tasks")).text,/Проверить подписание/);
   assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-00",signed:"2020-01-01",amount:58000000,items:"Техника"})).code,409);
   assert.match((await req("/")).text,/Заключено за месяц<\/span><b>0/);
   assert.match((await req("/clients/5/contracts?deal=5")).text,/value="60000000"/);
   assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-06",signed:require("../app/tasks").today(),amount:58000000,items:"Техника"})).code,303);
+  assert.doesNotMatch((await req("/tasks")).text,/Проверить подписание/);
   assert.match((await req("/")).text,/Заключено за месяц<\/span><b>1<\/b><small>58/);
   assert.doesNotMatch((await req("/deals/list?set=pipe")).text,/href="\/deals\/5"/);
   assert.match((await req("/deals/list?set=contract")).text,/QA-06/);

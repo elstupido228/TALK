@@ -33,6 +33,7 @@ function registerStore(db) {
   const items=id=>db.prepare("SELECT name FROM contract_items WHERE contract_id=? ORDER BY id").all(id).map(r=>r.name);
   const client=id=>get("SELECT * FROM clients WHERE id=?",id);
   const byDeal=id=>get("SELECT id FROM contracts WHERE deal_id=?",id);
+  const preparing=id=>get("SELECT kind FROM work_events WHERE deal_id=? ORDER BY id DESC LIMIT 1",id)?.kind==="approved";
   let pending=()=>false;
   const visible=(u,c)=>!!c && (u.permits("read",{owner_id:c.owner_id,stage:"monitoring"}) ||
     (u.hasRole?.("spa") && u.permits("tasks") && pending(u,c)));
@@ -76,6 +77,7 @@ function registerStore(db) {
         "Выберите свободную сделку на стадии «Договор».",409);
       if(d&&get("SELECT name FROM sqlite_master WHERE type='table' AND name='approval_details'")){
         const approved=get("SELECT a.decided FROM approval_details a JOIN work_events w ON w.id=a.event_id WHERE w.deal_id=? AND w.kind='approved' ORDER BY w.id DESC LIMIT 1",d.id);
+        check(!approved||!preparing(d.id),"Сначала отметьте передачу проекта сторонам в карточке сделки.",409);
         check(!approved||signed>=approved.decided,"Дата подписания не может предшествовать решению.",409);
       }
       const result=db.prepare("INSERT INTO contracts(client_id,deal_id,source,external_id,number,signed,amount,owner_id,author,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
@@ -88,6 +90,6 @@ function registerStore(db) {
     } catch(e) { db.exec("ROLLBACK"); throw e; }
   }
   const all=u=>db.prepare("SELECT t.*,c.name,c.inn FROM contracts t JOIN clients c ON c.id=t.client_id ORDER BY signed DESC,t.id DESC").all().filter(t=>visible(u,t));
-  return {setPending:fn=>{pending=fn;},register,list,visible,items,byDeal,all,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
+  return {preparing,setPending:fn=>{pending=fn;},register,list,visible,items,byDeal,all,find:id=>get("SELECT * FROM contracts WHERE id=?",id)};
 }
 module.exports={registerStore};

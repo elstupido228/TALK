@@ -55,7 +55,7 @@ function servicing(db,contracts,ledger,org,deals){
     const jobs=events.filter(e=>e.kind==="task"&&!events.some(t=>t.prior===e.id));
     const actions=[];
     if(type==="deal"){
-      if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&UW.stages.includes(row.stage)){
+      if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&(UW.stages.includes(row.stage)||row.stage==="contract")){
         const last=events[0],editable=u.permits("edit",row);
         const current=approval.options(u,row,events);
         if(current)actions.push(...current);
@@ -98,7 +98,7 @@ function servicing(db,contracts,ledger,org,deals){
       const s=state(u,type,row,l),kind=f.kind,note=(f.note||"").trim();
       check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
       check(s.actions.includes(kind),"Действие недоступно.",403);
-      check(note.length<=1000 && (note||["return","accept","ack","request","route","opinion","ready","approved"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
+      check(note.length<=1000 && (note||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
       if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
       if(kind==="promise"){amount=cents(f.amount);check(amount<=l.overdue,"Обещание превышает текущий долг.");}
@@ -170,9 +170,14 @@ function servicing(db,contracts,ledger,org,deals){
     for(const t of all("SELECT w.*,c.name FROM work_events w JOIN clients c ON c.id=w.client_id WHERE kind='task' AND NOT EXISTS(SELECT 1 FROM work_events r WHERE r.prior=w.id)")){
       if(clientAccess(u,{id:t.client_id}))add(t.name,"/clients/"+t.client_id+"#work",t.note,t.owner,t.due,"task");
     }
-    for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','approval','decision') AND archived_at IS NULL AND outcome IS NULL")){
+    for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','approval','decision','contract') AND archived_at IS NULL AND outcome IS NULL")){
       if(!u.visible(d)||contracts.byDeal(d.id))continue;
       const e=history("deal",d.id)[0];
+      if(d.stage==="contract"){
+        if(e?.kind==="approved"||e?.kind==="handoff")
+          add(d.title,"/deals/"+d.id+"#work",e.kind==="approved"?"Подготовить договор":"Проверить подписание",d.owner_id,null,"contract");
+        continue;
+      }
       if(approval.active(e))add(d.title,"/deals/"+d.id+"#work","Собрать заключения служб",e.owner,null,"approval");
       else if(e?.kind==="ready")add(d.title,"/deals/"+d.id+"#work","Зарегистрировать решение",d.owner_id,null,"decision");
       else if(e?.kind==="revise")add(d.title,"/deals/"+d.id+"#work","Доработать заявку",d.owner_id,null,"review");

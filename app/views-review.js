@@ -6,7 +6,7 @@ const flow=require("./approval");
 const {today}=require("./tasks");
 const {mln}=require("./format");
 
-const labels={route:"Передать на согласование",opinion:"Добавить заключение службы",ready:"Передать к решению",revise:"Вернуть на оценку",approved:"Зарегистрировать одобрение",denied:"Зарегистрировать отказ",request:"Запросить заключение",reply:"Ответить андеррайтеру",withdraw:"Отозвать запрос",review:"Дать заключение",clarify:"Запросить уточнение",ack:"Отметить как рассмотренное"};
+const labels={handoff:"Проект передан сторонам",route:"Передать на согласование",opinion:"Добавить заключение службы",ready:"Передать к решению",revise:"Вернуть на оценку",approved:"Зарегистрировать одобрение",denied:"Зарегистрировать отказ",request:"Запросить заключение",reply:"Ответить андеррайтеру",withdraw:"Отозвать запрос",review:"Дать заключение",clarify:"Запросить уточнение",ack:"Отметить как рассмотренное"};
 const hints={opinion:"Замечания или условия, если есть",revise:"Что требуется доработать",approved:"Дополнительные условия, если есть",denied:"Причина отказа",request:"Вопрос андеррайтеру, если есть",reply:"Что уточнили или изменили",withdraw:"Причина отзыва",review:"Основание рекомендации",clarify:"Что менеджеру нужно уточнить"};
 const stamp=at=>new Date(at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",dateStyle:"short",timeStyle:"short"});
 const hidden=(key,val)=>`<input type="hidden" name="${key}" value="${esc(String(val))}">`;
@@ -62,12 +62,12 @@ function panel(s,d,sign=""){
       ${hints[k]?`<label>${hints[k]}<textarea name="note" rows="3" maxlength="1000" ${["request","opinion","approved"].includes(k)?"":"required"}></textarea></label>`:""}
       <button class="btn${["withdraw","ack","revise"].includes(k)?"":k==="denied"?" danger":" primary"}" ${k==="denied"?'data-confirm="Закрыть сделку с отказом по зарегистрированному решению?"':""} data-busy-text="Сохраняю…">${submit[k]||labels[k]}</button>
     </form>`;
-    return ["ack","ready"].includes(k)||k==="route"&&s.people.length===1?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
+    return ["ack","ready","handoff"].includes(k)||k==="route"&&s.people.length===1?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
   }
   const reviewing=actions.includes("review");
-  const title=flow.active(last)?"Согласование служб":last?.kind==="ready"?"Решение по заявке":last?.kind==="approved"?"Основание договора":last?.kind==="revise"?"Заявка на доработке":pending(last)?(reviewing?"Рассмотрение заявки":"На рассмотрении"):last?.kind==="clarify"?"Нужно уточнение":"Заключение по заявке";
+  const title=flow.active(last)?"Согласование служб":last?.kind==="ready"?"Решение по заявке":last?.kind==="approved"?"Подготовка договора":last?.kind==="handoff"?(d.outcome?"История договора":d.signed?"Договор подписан":"На подписании"):last?.kind==="revise"?"Заявка на доработке":pending(last)?(reviewing?"Рассмотрение заявки":"На рассмотрении"):last?.kind==="clarify"?"Нужно уточнение":"Заключение по заявке";
   const round=!!last?.review_id&&!!ref;
-  const recent=s.events.slice(0,last?.kind==="reply"||last?.kind==="ack"?2:1);
+  const recent=s.events.slice(0,last?.kind==="handoff"||last?.kind==="reply"||last?.kind==="ack"?2:1);
   const old=last?.kind==="opinion"?s.events:s.events.slice(recent.length);
   const opinions=round?s.events.filter(e=>e.review_id===ref.id&&e.kind==="opinion"):[];
   const summary=opinions.map(e=>`<div class="approval-result"><b>${esc(e.department)}</b> · ${flow.results[e.result]}${e.note?`<p>${esc(e.note)}</p>`:""}</div>`).join("");
@@ -75,7 +75,8 @@ function panel(s,d,sign=""){
     ${last?.kind==="ready"?'<p>Укажите уже принятое решение уполномоченного органа и его основание.</p>':""}
     ${!last&&actions.includes("request")?'<p>Запросите заключение андеррайтера, чтобы передать заявку на согласование служб.</p>':""}
     ${recent.filter(e=>e.kind!=="opinion").map(e=>event(e,s)).join("")}
-    ${last?.kind==="approved"?sign:""}
+    ${actions.includes("handoff")?`<p><b>${esc(d.asset)}</b> · ${d.amount_mln?Number(d.amount_mln).toLocaleString("ru-RU")+" млн ₽":"Сумма не указана"}</p><p>После отметки договор появится в задачах на подписание.</p>`:""}
+    ${last?.kind==="handoff"?sign:""}
     ${round&&(flow.active(last)||last.kind==="ready")?`<p>Рекомендация · <b>${decisions[ref.recommendation]}</b></p>${ref.conditions?`<p>${esc(ref.conditions)}</p>`:""}${summary}`:""}
     ${changed?'<p class="ferr">После заключения изменились данные заявки или материалы. Сверьте основание.</p>':""}
     ${reviewing?`${materials(s.facts)}

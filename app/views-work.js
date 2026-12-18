@@ -401,12 +401,12 @@ ${d.outcome ? `<p class="refused-note" role="status"><b>Отказ</b> · ${esc(
 ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted small">Примечание:</span> ${esc(d.comment)}</p>` : ""}
 <div class="deal-grid">
 <div class="deal-main">
-  ${require("./views-review").panel(m.work,d,sign)}
+  ${require("./views-review").panel(m.work,{...d,signed:!!m.sale},sign)}
   ${dealParameters(d,managed)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
     ${d.cls ? `<p>Класс кредитоспособности: ${clsBadge(d.cls)}${d.note ? ` <span class="muted small">${esc(d.note)}</span>` : ""}</p>` : d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}
-    ${m.work?.events[0]?.kind==="approved"?"":sign}
+    ${["approved","handoff"].includes(m.work?.events[0]?.kind)?"":sign}
     ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
     ${ed && d.outcome ? `<form class="move" method="post" action="/deals/${d.id}/reopen"><button type="submit" data-confirm="${esc(`Вернуть сделку «${d.title}» в работу? Она снова появится на стадии «${st.title}» и в счётчиках.`)}">Вернуть в работу</button></form>` : ""}
     ${stop && ed ? refuseForm(d, stop, m.refuse) : ""}

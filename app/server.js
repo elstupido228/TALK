@@ -111,7 +111,7 @@ function createApp(db, opts = {}) {
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
-  const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,signed:!!contracts.byDeal(d.id)}));
+  const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
     work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
     register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
@@ -764,7 +764,7 @@ function createApp(db, opts = {}) {
       const c=clients.get(+registration[1]);
       if(!c || !contractModel(user,c).register)return forbidden();
       const options=deals.byClient(c.id).filter(d=>user.permits("edit",d) && d.stage==="contract" &&
-        !d.archived_at && !d.outcome && !contracts.byDeal(d.id));
+        !d.archived_at && !d.outcome && !contracts.byDeal(d.id) && !contracts.preparing(d.id));
       if(!values){
         const d=options.find(x=>x.id===Number(url.searchParams.get("deal")));
         return H.send(res,200,contractView.page(user,c,{options,values:d?{deal:String(d.id),items:d.asset,amount:d.amount_mln?String(Math.round(d.amount_mln*1e8)/100):""}:{}}));

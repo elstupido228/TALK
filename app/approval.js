@@ -2,6 +2,7 @@ const {today}=require("./tasks");
 
 
 const titles={
+  handoff:"Проект договора передан сторонам",
   route:"Передано на согласование",opinion:"Заключение службы",ready:"Результаты служб переданы",
   revise:"Возврат на оценку",approved:"Решение зарегистрировано · одобрено",denied:"Решение зарегистрировано · отказ"
 };
@@ -23,6 +24,7 @@ function init(db){
 }
 function options(u,d,events){
   const last=events[0],editable=u.permits("edit",d);
+  if(d.stage==="contract")return editable&&last?.kind==="approved"?["handoff"]:[];
   if(!managed(u))return null;
   if(active(last)){
     const reviewer=u.full||last.owner===u.id&&u.hasRole("analyst")&&u.permits("review");
@@ -52,10 +54,12 @@ function apply(deals,u,d,s,f,basis,people){
     return value;
   };
   check(ref,"Нет исходного заключения.",409);
-  if(kind!=="revise")check(basis&&basis.revision===f.revision&&basis.revision===ref.revision,
+  if(kind!=="revise"&&kind!=="handoff")check(basis&&basis.revision===f.revision&&basis.revision===ref.revision,
     "Материалы изменились. Верните заявку на оценку и получите актуальное заключение.",409);
   let owner=d.owner_id||u.id,department=null,result=null,authority=null,reference=null,decided=null;
-  if(kind==="route"){
+  if(kind==="handoff"){
+    check(d.stage==="contract"&&last.kind==="approved","Обновите карточку сделки.",409);
+  }else if(kind==="route"){
     owner=Number(f.owner);
     check(people("analyst").some(a=>a.id===owner),"Выберите действующего андеррайтера.");
     deals.move(d.id,"approval",u.id);
