@@ -1,3 +1,4 @@
+const UW=require("./underwriting");
 const {today}=require("./tasks");
 
 const money=n=>new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(n/100);
@@ -12,7 +13,7 @@ function cents(s){
   check(/^\d{1,12}(\.\d{1,2})?$/.test(v)&&Number(v)>0,"Укажите сумму в рублях с точностью до копейки.");
   return Math.round(Number(v)*100);
 }
-const titles={request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
+const titles={reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
 const subject={client:"client_id",contract:"contract_id",deal:"deal_id"};
 function servicing(db,contracts,ledger,org){
   db.exec(`CREATE TABLE IF NOT EXISTS work_events(
@@ -21,12 +22,16 @@ function servicing(db,contracts,ledger,org){
     actor INTEGER NOT NULL REFERENCES users, employee INTEGER NOT NULL REFERENCES users, owner INTEGER REFERENCES users, previous_owner INTEGER REFERENCES users,
     at INTEGER NOT NULL, prior INTEGER REFERENCES work_events, token TEXT NOT NULL, UNIQUE(actor,token), CHECK((client_id IS NOT NULL)+(contract_id IS NOT NULL)+(deal_id IS NOT NULL)=1)
   );
+  CREATE TABLE IF NOT EXISTS review_details(
+    event_id INTEGER PRIMARY KEY REFERENCES work_events(id), recommendation TEXT, conditions TEXT,
+    evidence TEXT NOT NULL, revision TEXT NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS work_by_contract ON work_events(contract_id,id);
   CREATE INDEX IF NOT EXISTS work_by_client ON work_events(client_id,id);
   CREATE INDEX IF NOT EXISTS work_by_deal ON work_events(deal_id,id);`);
   const all=(sql,...p)=>db.prepare(sql).all(...p);
   const get=(sql,...p)=>db.prepare(sql).get(...p);
-  const history=(type,id)=>all(`SELECT w.*,u.name,r.name AS recipient FROM work_events w JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
+  const history=(type,id)=>all(`SELECT w.*,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision FROM work_events w LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
   const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>org.context(a).permits(role==="analyst"?"review":"tasks",{owner_id:a.id,stage:"monitoring"}));
   contracts?.setPending((u,c)=>{
     const event=get("SELECT kind,owner FROM work_events WHERE contract_id=? AND kind IN ('refer','accept','return') ORDER BY id DESC LIMIT 1",c.id);
@@ -48,9 +53,20 @@ function servicing(db,contracts,ledger,org){
     const jobs=events.filter(e=>e.kind==="task"&&!events.some(t=>t.prior===e.id));
     const actions=[];
     if(type==="deal"){
-      if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&["assessment","decision"].includes(row.stage)){
-        if(u.permits("edit",row)&&events[0]?.kind!=="request")actions.push("request");
-        if(u.full||u.hasRole("analyst")&&u.permits("review")&&(u.permits("review",row)||events[0]?.owner===u.id&&events[0]?.kind==="request"))actions.push("review","clarify");
+      if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&UW.stages.includes(row.stage)){
+        const last=events[0],editable=u.permits("edit",row);
+        if(editable){
+          if(UW.blocked(last)){
+            if(last.kind==="clarify")actions.push("reply");
+            actions.push("withdraw");
+          }else{
+            if(last?.kind==="review")actions.push("ack");
+            actions.push("request");
+          }
+        }
+        const analyst=u.hasRole("analyst")&&u.permits("review");
+        if(UW.pending(last)&&(u.full||analyst&&last.owner===u.id))actions.push("review","clarify");
+        else if(!last&&analyst&&row.owner_id===u.id&&u.permits("review",row))actions.push("review");
       }
     }else if(contract){
       if(status==="pending"){
@@ -68,7 +84,7 @@ function servicing(db,contracts,ledger,org){
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
     return {events,status,route,owner,contact,promise,left,needs,jobs,actions,episode,version:l?.version||0};
   }
-  function record(u,type,row,f){
+  function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
     try{
       check(/^[\w-]{16,64}$/.test(f.token||""),"Обновите страницу.");
@@ -77,7 +93,7 @@ function servicing(db,contracts,ledger,org){
       const s=state(u,type,row,l),kind=f.kind,note=(f.note||"").trim();
       check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
       check(s.actions.includes(kind),"Действие недоступно.",403);
-      check(note.length<=1000 && (note||["return","accept"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
+      check(note.length<=1000 && (note||["return","accept","ack","request"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
       if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
       if(kind==="promise"){amount=cents(f.amount);check(amount<=l.overdue,"Обещание превышает текущий долг.");}
@@ -89,7 +105,22 @@ function servicing(db,contracts,ledger,org){
         owner=Number(f.owner);
         check(people(kind==="request"?"analyst":kind==="assign"?"monitor":"spa").some(a=>a.id===owner),"Выберите сотрудника.");
       }
-      if(kind==="review"||kind==="clarify"){owner=row.owner_id||u.id;prior=s.events[0]?.kind==="request"?s.events[0].id:null;}
+      if(type==="deal"){
+        const last=s.events[0];
+        prior=last?.id||null;
+        if(kind==="reply"){
+          owner=get("SELECT owner FROM work_events WHERE id=?",last.prior)?.owner||last.employee;
+          check(people("analyst").some(a=>a.id===owner),"Андеррайтер недоступен. Отзовите запрос и выберите другого сотрудника.",409);
+        }
+        if(kind==="review"||kind==="clarify"){
+          check(basis&&basis.revision===f.revision,"Изменились условия, проверка или документы. Обновите заявку и сверьте материалы.",409);
+          owner=row.owner_id||last?.employee||u.id;
+        }
+        if(kind==="review"){
+          check(Object.hasOwn(UW.decisions,f.recommendation),"Выберите рекомендацию.");
+          if(f.recommendation==="conditional")check(f.conditions?.trim()&&f.conditions.length<=1000,"Укажите условия, до 1000 знаков.");
+        }
+      }
       if(kind==="accept"){owner=s.route.owner;prior=s.route.id;}
       if(kind==="return"){
         const referral=s.events.find(e=>e.kind==="refer");
@@ -99,8 +130,13 @@ function servicing(db,contracts,ledger,org){
         db.prepare("UPDATE work_events SET owner=? WHERE contract_id=? AND kind='task' AND owner=? AND NOT EXISTS(SELECT 1 FROM work_events result WHERE result.prior=work_events.id)").run(owner,row.id,row.owner_id);
         check(db.prepare("UPDATE contracts SET owner_id=? WHERE id=? AND owner_id=?").run(owner,row.id,row.owner_id).changes===1,"Владелец изменился.",409);
       }
-      db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
+      const inserted=db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
+      if(kind==="review"||kind==="clarify"){
+        db.prepare("INSERT INTO review_details VALUES(?,?,?,?,?)").run(inserted.lastInsertRowid,
+          kind==="review"?f.recommendation:null,kind==="review"&&f.recommendation==="conditional"?f.conditions.trim():null,
+          JSON.stringify(basis.facts),basis.revision);
+      }
       db.exec("COMMIT");
     }catch(e){db.exec("ROLLBACK");throw e;}
   }
@@ -123,11 +159,15 @@ function servicing(db,contracts,ledger,org){
     for(const t of all("SELECT w.*,c.name FROM work_events w JOIN clients c ON c.id=w.client_id WHERE kind='task' AND NOT EXISTS(SELECT 1 FROM work_events r WHERE r.prior=w.id)")){
       if(clientAccess(u,{id:t.client_id}))add(t.name,"/clients/"+t.client_id+"#work",t.note,t.owner,t.due,"task");
     }
-    for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','decision') AND archived_at IS NULL AND outcome IS NULL")){
+    for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','approval','decision') AND archived_at IS NULL AND outcome IS NULL")){
       if(!u.visible(d)||contracts.byDeal(d.id))continue;
       const e=history("deal",d.id)[0];
-      if(e?.kind==="request"||(!e&&u.hasRole("analyst")))add(d.title,"/deals/"+d.id+"#work","Подготовить заключение",e?.owner||d.owner_id,null,"review");
-      else if(e&&e.kind!=="request")add(d.title,"/deals/"+d.id+"#work",titles[e.kind],d.owner_id,null,"review");
+      if(UW.pending(e)||(!e&&u.hasRole("analyst")&&u.permits("review",d)))add(d.title,"/deals/"+d.id+"#work","Подготовить заключение",e?.owner||d.owner_id,null,"review");
+      else if(e?.kind==="clarify"||e?.kind==="review"){
+        const standalone=e.kind==="review"&&!e.prior&&e.employee===d.owner_id;
+        if(standalone&&!u.permits("transfer",d))continue;
+        add(d.title,"/deals/"+d.id+(standalone?"#responsible":"#work"),standalone?"Назначить менеджера":e.kind==="review"?"Рассмотреть заключение":"Ответить на уточнение",standalone?null:d.owner_id,null,"review");
+      }
     }
     return list.sort((a,b)=>(a.due||"").localeCompare(b.due||""));
   }
@@ -137,10 +177,11 @@ function servicing(db,contracts,ledger,org){
     return {...s,employee:u.id,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role):[]};
   }
   function requested(u,d){
-    if(!d||!u.hasRole("analyst")||!u.permits("review")||!["assessment","decision"].includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;
+    if(!d||!u.hasRole("analyst")||!u.permits("review")||!UW.stages.includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;
     const event=history("deal",d.id)[0];
-    return event?.kind==="request" && event.owner===u.id;
+    return UW.pending(event) && event.owner===u.id;
   }
-  return {requested,model,state,record,queue,people,history};
+  const outstanding=id=>UW.blocked(history("deal",id)[0]);
+  return {outstanding,requested,model,state,record,queue,people,history};
 }
 module.exports={servicing,titles,money,date};

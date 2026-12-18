@@ -2,11 +2,11 @@ const {esc}=require("./http");
 const {titles,money,date}=require("./servicing");
 const {randomUUID}=require("node:crypto");
 const {today}=require("./tasks");
-const actions={request:"Запросить заключение",task:"Поставить себе задачу",complete:"Завершить задачу",contact:"Записать контакт",promise:"Зафиксировать обещание",assign:"Передать в мониторинг",refer:"Направить в СПА",accept:"Принять в СПА",return:"Вернуть в сопровождение",review:"Дать заключение",clarify:"Запросить уточнение"};
+const actions={task:"Поставить себе задачу",complete:"Завершить задачу",contact:"Записать контакт",promise:"Зафиксировать обещание",assign:"Передать в мониторинг",refer:"Направить в СПА",accept:"Принять в СПА",return:"Вернуть в сопровождение"};
 function panel(s){
   if(!s||(!s.actions.length&&!s.events.length&&!s.owner))return "";
   function form(k){
-    const send=["request","assign","refer"].includes(k);
+    const send=["assign","refer"].includes(k);
     if(send&&!s.people.length)return "<p>Нет доступного исполнителя для передачи.</p>";
     const close=s.jobs.length&&["promise","contact","complete"].includes(k);
     return `<details><summary>${actions[k]}</summary>
@@ -17,10 +17,10 @@ function panel(s){
       ${close?`<label>Завершить задачу<select name="prior" required>${k==="complete"?"":'<option value="0">Без закрытия задачи</option>'}${s.jobs.map(j=>`<option value="${j.id}">${esc(j.note)}</option>`).join("")}</select></label>`:""}
       ${k==="promise"?'<label>Сумма, ₽<input name="amount" inputmode="decimal" required></label>':""}
       ${["task","promise"].includes(k)?`<label>${k==="promise"?"Дата оплаты":"Срок, если нужен"}<input name="due" type="date" min="${today()}" ${k==="promise"?"required":""}></label>`:""}
-      ${["accept","return"].includes(k)?"":`<label>${k==="task"?"Что сделать":k==="request"?"Вопрос андеррайтеру":send?"Основание передачи":k==="review"?"Вывод и основание":k==="clarify"?"Что уточнить":"Результат"}<textarea name="note" rows="2" maxlength="1000" required></textarea></label>`}
+      ${["accept","return"].includes(k)?"":`<label>${k==="task"?"Что сделать":send?"Основание передачи":"Результат"}<textarea name="note" rows="2" maxlength="1000" required></textarea></label>`}
       <button class="btn primary">${actions[k]}</button></form></details>`;
   }
-  return `<section class="panel wide svc" id="work"><h2>${s.type==="deal"?"Заключение по заявке":s.type==="client"?"Задачи клиента":"Сопровождение"}</h2>
+  return `<section class="panel wide svc" id="work"><h2>${s.type==="client"?"Задачи клиента":"Сопровождение"}</h2>
     ${s.owner?`<p>${esc(s.owner)}${s.status==="pending"?" · ожидает приёма в СПА":s.status==="accepted"?" · в работе СПА":s.needs?" · нужно связаться с клиентом":""}</p>`:""}
     ${s.promise?`<p>${s.left?"Осталось по обещанию "+money(s.left)+" до "+date(s.promise.due):"Обещание исполнено"}</p>`:""}
     ${s.jobs.map(j=>`<p>${esc(j.note)} ${j.due?"до "+date(j.due):""}</p>`).join("")}

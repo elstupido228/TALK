@@ -84,6 +84,15 @@
       f.addEventListener("input", () => { dirty.add(f); store(f); });
     });
 
+    root.querySelectorAll(".uw [name=recommendation]").forEach(select=>{
+      const conditions=select.form.elements.conditions;
+      const sync=()=>{
+        conditions.required=select.value==="conditional";
+        conditions.closest("label").hidden=!conditions.required;
+      };
+      select.addEventListener("change",sync);
+      sync();
+    });
     const bad = root.querySelector('[aria-invalid="true"]') || root.querySelector('details [role="alert"]');
     if (bad) {
       bad.closest("details")?.setAttribute("open", "");

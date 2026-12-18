@@ -78,7 +78,7 @@ function workspace(user,m){
             return row("/deals/list?stage="+id,id==="contract"?"Ожидают подписания":stages.find(s=>s.id===id).title,ds.length+" · "+sum(ds));
           }).join(""))+queue+rateLine;
       case "analyst":
-        return queue+section("Материалы для оценки",active.filter(d=>["assessment","decision"].includes(d.stage)).map(d=>
+        return queue+section("Материалы для оценки",active.filter(d=>require("./underwriting").stages.includes(d.stage)).map(d=>
           row("/deals/"+d.id+"#docs",d.title,d.cls?"Класс "+d.cls+" · Документы":"Документы заявки")).join("")||"<p>Нет заявок на оценку.</p>");
       case "monitor":
         return queue+tiles(debt,severe,gaps)+section("Контроль договоров",

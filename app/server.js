@@ -251,7 +251,9 @@ function createApp(db, opts = {}) {
   async function dealModel(user, deal) {
     const client = deal.inn ? await checkClient(user, deal.inn) : null;
     const classes = client?.fin?.data?.reports?.length ? annualClasses(client.fin.data) : [];
-    return { work:work.model(user,"deal",deal),deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files: files.byDeal(deal.id) };
+    const documents=files.byDeal(deal.id);
+    const basis=require("./underwriting").evidence(deal,client,classes,documents);
+    return { work:{...work.model(user,"deal",deal),...basis},deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files:documents };
   }
 
   async function launchDeal(user, f, selected) {
@@ -493,6 +495,7 @@ function createApp(db, opts = {}) {
         if (!deals.STAGE_IDS.includes(body.stage)) return H.sendJson(res, 400, { error: { code: "bad_request", message: "Неизвестная стадия." } });
         if (deals.get(+dm[1])?.archived_at) return H.sendJson(res, 409, { error: { code: "archived", message: "Сделка в архиве — сначала верните её из архива." } });
         if (deals.get(+dm[1])?.outcome) return H.sendJson(res, 409, { error: { code: "refused", message: "Сделка закрыта отказом — сначала верните её в работу." } });
+        if(work.outstanding(+dm[1]))return H.sendJson(res,409,{error:{message:"Закончите рассмотрение или отзовите запрос в сделке."}});
         const d = deals.move(+dm[1], body.stage, user.id);
         return d ? H.sendJson(res, 200, { deal: d }) : H.sendJson(res, 404, { error: { code: "not_found", message: "Нет такой сделки." } });
       }
@@ -505,6 +508,8 @@ function createApp(db, opts = {}) {
         if (!d) return H.sendJson(res, 404, { error: { code: "not_found", message: "Нет такой сделки." } });
         let b = null;
         try { b = JSON.parse((await H.readBody(req, 8192)).toString("utf8")); } catch {}
+        const freshDeal=deals.get(d.id);
+        if(!freshDeal||!(user.permits("edit",freshDeal)||user.permits("review",freshDeal)||work.requested(user,freshDeal)))return forbidden();
         const cl = Array.isArray(b?.classes) ? b.classes.filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c?.date) && [1, 2, 3].includes(c?.cls)) : [];
         if (!cl.length || cl.length > 5 || typeof b.title !== "string") return H.sendJson(res, 400, { error: { code: "bad_request", message: "Нужны классы по датам и заключение." } });
         const last = [...cl].sort((x, y) => y.date.localeCompare(x.date))[0];
@@ -691,6 +696,7 @@ function createApp(db, opts = {}) {
         if (!deals.STAGE_IDS.includes(stage)) return H.send(res, 400, V.errorPage(user, 400, "Неизвестная стадия."));
         if (deal.archived_at) return H.send(res, 409, V.errorPage(user, 409, "Сделка в архиве — сначала верните её из архива."));
         if (deal.outcome) return H.send(res, 409, V.errorPage(user, 409, "Сделка закрыта отказом — сначала верните её в работу."));
+        if(work.outstanding(deal.id))return H.send(res,409,V.errorPage(user,409,"Закончите рассмотрение или отзовите запрос в сделке."));
         deals.move(deal.id, stage, user.id);
         return done(res, `/deals/${deal.id}`, stage === deal.stage ? "Стадия не изменилась." : `Стадия изменена: «${deals.stageTitle(deal.stage)}» → «${deals.stageTitle(stage)}»`);
       }
@@ -717,7 +723,16 @@ function createApp(db, opts = {}) {
           ledger.save(row,user,{version:l.version,full:true,schedule,payments});
           return done(res,path+"#payments",l.version?"Оплата учтена.":"Создан условный график.");
         }
-        work.record(user,type,row,f);
+        let basis;
+        if(type==="deal"&&["clarify","review"].includes(f.kind)){
+          const client=row.inn?await checkClient(user,row.inn):null;
+          const current=deals.get(id);
+          if(!user.visible(current)||current.inn!==row.inn||current.owner_id!==row.owner_id||current.stage!==row.stage)
+            throw Object.assign(new Error("Заявка изменилась. Обновите карточку."),{status:409});
+          const classes=client?.fin?.data?.reports?.length?annualClasses(client.fin.data):[];
+          basis=require("./underwriting").evidence(current,client,classes,files.byDeal(id));
+          work.record(user,type,current,f,basis);
+        }else work.record(user,type,row,f);
         return done(res,type==="deal"&&!user.visible(row)?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work","Результат сохранён.");
       }catch(e){
         if(!e.status)throw e;
@@ -791,7 +806,10 @@ function createApp(db, opts = {}) {
       if (!user) return H.redirect(res, "/login?next=" + encodeURIComponent(p));
       if (!can(user, "pages.view")) return H.send(res, 403, V.errorPage(user, 403, "Недостаточно прав для этой страницы."));
       const f = files.get(+fp[1]);
-      if(f && !user.permits(req.method==="POST"?"edit":"read",deals.get(f.deal_id)))return forbidden();
+      if(f){
+        const parent=deals.get(f.deal_id);
+        if(!parent||!(req.method==="GET"?user.visible(parent):user.permits("edit",parent)))return forbidden();
+      }
       if (!f || f.deleted_at) return H.send(res, 404, V.errorPage(user, 404, "Файл не найден или удалён из карточки сделки."));
       if (!fp[2] && req.method === "GET") {
         const inline = /^(application\/pdf|image\/)/.test(f.mime);

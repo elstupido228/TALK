@@ -371,11 +371,12 @@ function dealPage(user, m) {
     overdue_30plus: [event("monitoring", "Задолженность урегулирована", "Она вернётся в мониторинг.")],
   }[d.stage] || [];
   const stop = d.stop_factor && !d.outcome && PIPE.includes(d.stage);
+  const waiting=require("./underwriting").blocked(m.work?.events[0]);
   const ed = m.canEdit && !d.archived_at && !m.sale; // сделка в архиве — только просмотр и возврат
   // инструменты стадии — второстепенные; главная кнопка одна: «Перевести на стадию …» (или «Оформить отказ» при
   // стоп-факторе), а после выдачи, где перехода «дальше» нет, — карточка клиента в мониторинге
   const actions = [];
-  if (["application", "assessment", "decision"].includes(d.stage)) {
+  if (!m.work?.actions.includes("review")&&["application", "assessment", "decision"].includes(d.stage)) {
     if (d.inn) actions.push(`<a class="btn" href="/check?inn=${esc(d.inn)}&amp;deal=${d.id}">Проверить клиента по ИНН</a>`);
     actions.push(`<a class="btn" href="/calc#deal=${d.id}">Рассчитать класс</a>`);
   }
@@ -396,6 +397,7 @@ ${d.outcome ? `<p class="refused-note" role="status"><b>Отказ</b> · ${esc(
 ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted small">Примечание:</span> ${esc(d.comment)}</p>` : ""}
 <div class="deal-grid">
 <div class="deal-main">
+  ${require("./views-review").panel(m.work,d)}
   ${dealParameters(d)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
@@ -405,11 +407,11 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
     ${ed && d.outcome ? `<form class="move" method="post" action="/deals/${d.id}/reopen"><button type="submit" data-confirm="${esc(`Вернуть сделку «${d.title}» в работу? Она снова появится на стадии «${st.title}» и в счётчиках.`)}">Вернуть в работу</button></form>` : ""}
     ${stop && ed ? refuseForm(d, stop, m.refuse) : ""}
-    ${ed && !d.outcome && (next || events.length) ? `<form class="move" method="post" action="/deals/${d.id}/stage">
+    ${ed && !waiting && !d.outcome && (next || events.length) ? `<form class="move" method="post" action="/deals/${d.id}/stage">
       ${next ? `<button${stop ? "" : ' class="primary"'} type="submit" formnovalidate name="stage" value="${next.id}">Перевести на стадию «${esc(next.title)}» →</button>` : ""}${events.join("")}
     </form>` : ""}
     ${ed && !m.sale ? `<details class="more"${m.refuse?.error ? " open" : ""}><summary>Ещё действия</summary>
-    ${d.outcome ? "" : `<form class="move" method="post" action="/deals/${d.id}/stage">
+    ${d.outcome || waiting ? "" : `<form class="move" method="post" action="/deals/${d.id}/stage">
       <label>Другая стадия <select name="stage_any" required><option value="">— другая стадия —</option>${STAGES.filter((s) => s.id !== d.stage).map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join("")}</select></label>
       <button type="submit" name="stage" value="__any" data-confirm="${esc(`Перевести сделку «${d.title}» со стадии «${st.title}» на «{select}»? Это шаг вне обычного порядка стадий; он попадёт в историю и в счётчики главной.`)}">Сменить</button>
     </form>`}
@@ -418,7 +420,6 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     </details>` : ""}
   </section>
   ${m.canEdit && d.archived_at ? archiveZone(d) : ""}
-  ${require("./views-service").panel(m.work)}
   ${m.tasks ? VT.dealTasks(d, {...m,canEdit:m.canTask}) : ""}
   ${feed(d, m)}
 </div>

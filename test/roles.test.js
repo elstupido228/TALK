@@ -5,12 +5,12 @@ const {createAuth,ROLES}=require("../app/auth");
 const {organization,roles}=require("../app/organization");
 const {createApp}=require("../app/server");
 const password=require("node:crypto").randomUUID();
-async function setup(t,demo){
+async function setup(t,demo,filesDir){
   const db=open(":memory:"), auth=createAuth(db);
   for(const role of ROLES)auth.upsertUser({email:role+"@example.test",name:role,password,role});
   const all=[require("../app/connectors/cbr"),require("../app/connectors/dadata"),require("../app/connectors/fin"),...require("../app/connectors/sandboxes")];
   const env=Object.fromEntries(all.map(x=>["CONNECTOR_"+x.id.toUpperCase()+"_MODE","sandbox"]));
-  const app=createApp(db,{demo,connectors:require("../app/connectors/core").createConnectors(db,all,{env}),gateway:require("../app/extract/gateway").createGateway({db,env:{}})}).listen(0,"127.0.0.1");
+  const app=createApp(db,{demo,filesDir,connectors:require("../app/connectors/core").createConnectors(db,all,{env}),gateway:require("../app/extract/gateway").createGateway({db,env:{}})}).listen(0,"127.0.0.1");
   await new Promise(resolve=>app.once("listening",resolve));
   t.after(()=>{app.close();db.close();});
   const base="http://127.0.0.1:"+app.address().port;
@@ -429,7 +429,9 @@ test("Заключение — доступ на срок запроса и пе
   const {one,login}=await setup(t,true),req=await login();
   const view=assignment=>req("/roles",{op:"view",assignment});
   const owner=one("select employee from assignments where role='analyst'").employee;
-  const post=(kind,last)=>req("/deals/5/work",{kind,owner,last,note:"Проверка условий",version:0,token:require("node:crypto").randomUUID()});
+  const post=async(kind,last)=>req("/deals/5/work",{kind,owner,last,note:"Проверка условий",version:0,
+    revision:(await req("/deals/5")).text.match(/name="revision" value="([a-f0-9]+)"/)?.[1],
+    recommendation:"support",token:require("node:crypto").randomUUID()});
   await view(4);
   assert.equal((await req("/deals/5")).code,404);
   await view(1);
@@ -439,7 +441,7 @@ test("Заключение — доступ на срок запроса и пе
   assert.equal((await post("review",1)).code,303);
   assert.equal((await req("/deals/5")).code,404);
   await view(1);
-  assert.match((await req("/tasks")).text,/Заключение/);
+  assert.match((await req("/tasks")).text,/Рассмотреть заключение/);
   assert.match((await req("/deals/5")).text,/Проверка условий/);
 });
 
@@ -522,4 +524,72 @@ test("Восемь рабочих мест — переходы, загрузк�
   assert.doesNotMatch((await req("/tasks?all=1&employee="+id)).text,/ДЕМО-103/);
   await view("");
   assert.match((await req("/")).text,/Сделки по стадиям/);
+});
+
+test("Уточнение, документы, повторная отправка и неизменяемое основание",async t=>{
+  const fs=require("node:fs"),path=require("node:path"),dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"talk-review-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {db,one,login}=await setup(t,true,dir),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where role='analyst'").employee;
+  const manager=one("select owner_id from deals where id=5").owner_id;
+  const file=require("../app/files").createFiles(db,{note(){}},dir).add(5,{name:"Отчёт.pdf",mime:"application/pdf",body:Buffer.from("synthetic")},manager);
+  const post=(kind,last,extra={})=>req("/deals/5/work",{kind,owner,last,note:"Проверка",version:0,token:require("node:crypto").randomUUID(),...extra});
+  const revision=async()=> (await req("/deals/5")).text.match(/name="revision" value="([a-f0-9]+)"/)[1];
+  await view(1);
+  assert.equal((await post("request",0)).code,303);
+  assert.equal((await req("/deals/5/stage",{stage:"contract"})).code,409);
+  assert.equal((await req("/api/deals/5/stage",JSON.stringify({stage:"contract"}))).code,409);
+  await view(4);
+  assert.equal((await req("/files/"+file.id)).text,"synthetic");
+  assert.equal((await req("/files/"+file.id+"/delete",{})).code,403);
+  const first=await revision();
+  assert.equal((await post("clarify",1,{revision:first})).code,303);
+  assert.equal((await req("/files/"+file.id)).code,403);
+  await view(1);
+  assert.match((await req("/")).text,/Ответить на уточнение/);
+  assert.equal((await post("reply",2,{owner:manager})).code,303);
+  assert.equal(one("SELECT owner FROM work_events WHERE id=3").owner,owner);
+  await view(4);
+  assert.equal((await req("/files/"+file.id)).code,200);
+  db.prepare("UPDATE deals SET advance_pct=30 WHERE id=5").run();
+  assert.equal((await post("review",3,{revision:first,recommendation:"support"})).code,409);
+  const fields={revision:await revision(),recommendation:"conditional"};
+  assert.equal((await post("review",3,fields)).code,400);
+  assert.equal((await post("review",3,{...fields,conditions:"Аванс <30% исключён"})).code,303);
+  assert.equal((await req("/files/"+file.id)).code,403);
+  assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"decision");
+  await view(1);
+  db.prepare("UPDATE deals SET cls=3 WHERE id=5").run();
+  const page=(await req("/deals/5")).text;
+  assert.match(page,/Аванс &lt;30% исключён/);
+  assert.match(page,/После заключения изменились/);
+  assert.match(page,/Аванс, % · 30/);
+  assert.equal((await post("ack",4)).code,303);
+  assert.doesNotMatch((await req("/tasks")).text,/Рассмотреть заключение/);
+  assert.equal((await post("request",5)).code,303);
+  assert.equal((await post("withdraw",6)).code,303);
+  await view(4);
+  assert.equal((await req("/deals/5")).code,404);
+});
+
+test("У заявки андеррайтера без запроса руководитель назначает менеджера",async t=>{
+  const {login,one}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  await view(4);
+  const html=(await req("/deals/3")).text;
+  const revision=html.match(/name="revision" value="([a-f0-9]+)"/)[1];
+  assert.equal((await req("/deals/3/work",{kind:"review",last:0,version:0,revision,recommendation:"decline",note:"Риск",token:require("node:crypto").randomUUID()})).code,303);
+  assert.doesNotMatch((await req("/tasks")).text,/Рассмотреть заключение/);
+  await view(2);
+  assert.match((await req("/")).text,/Назначить менеджера/);
+  const previous=one("select owner_id from deals where id=3").owner_id;
+  const owner_id=one("select owner_id from deals where id=5").owner_id;
+  assert.equal((await req("/deals/3/owner",{previous,owner_id})).code,303);
+  await view(1);
+  assert.match((await req("/tasks")).text,/Рассмотреть заключение/);
+  const result=(await req("/deals/3")).text;
+  assert.match(result,/Не поддерживать/);
+  assert.doesNotMatch(result,/После заключения изменились/);
+  assert.equal(one("select outcome from deals where id=3").outcome,null);
 });
