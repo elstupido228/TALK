@@ -34,16 +34,25 @@ function servicing(db,contracts,ledger,org,deals){
   const all=(sql,...p)=>db.prepare(sql).all(...p);
   const get=(sql,...p)=>db.prepare(sql).get(...p);
   const history=(type,id)=>all(`SELECT w.*,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision,p.department,p.result,p.authority,p.reference,p.decided,p.review_id FROM work_events w LEFT JOIN approval_details p ON p.event_id=w.id LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
-  const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>org.context(a).permits(role==="analyst"?"review":"tasks",{owner_id:a.id,stage:"monitoring"}));
+  const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>{
+    const recipient=org.context(a),target={owner_id:a.id,stage:"monitoring"};
+    return recipient.permits(role==="analyst"?"review":"tasks",target) &&
+      (role!=="monitor"||recipient.hasRole(role)&&recipient.permits("portfolio",target));
+  });
   contracts?.setPending((u,c)=>{
     const event=get("SELECT kind,owner FROM work_events WHERE contract_id=? AND kind IN ('refer','accept','return') ORDER BY id DESC LIMIT 1",c.id);
-    return event?.kind==="refer" && event.owner===u.id;
+    if(event?.kind==="refer")return u.hasRole("spa")&&event.owner===u.id;
+    if(!u.hasRole("manager")||!c.deal_id||event?.kind==="accept")return false;
+    const s=state(u,"contract",c,ledger.read(c,undefined,true));
+    return s.needs&&s.caller===u.id;
   });
   function state(u,type,row,l){
     const events=history(type,row.id);
     const route=events.find(e=>["refer","accept","return"].includes(e.kind));
     const status=route?.kind==="refer"?"pending":route?.kind==="accept"?"accepted":"normal";
     const contract=type==="contract";
+    const assigned=contract&&events.some(e=>e.kind==="assign");
+    const start=contract&&!!row.deal_id&&!assigned&&!route&&approval.managed(u);
     const target=contract?{owner_id:row.owner_id,stage:"monitoring"}:row;
     const canTask=type==="client"?u.permits("tasks"):u.permits("tasks",target);
     const owner=contract?get("SELECT name FROM users WHERE id=?",row.owner_id)?.name:null;
@@ -52,6 +61,13 @@ function servicing(db,contracts,ledger,org,deals){
     const promise=contract?events.find(e=>e.kind==="promise" && e.episode===episode):null;
     const left=promise?Math.max(0,promise.amount-Math.max(0,l.paid-promise.paid)):0;
     const needs=contract && l.dpd>=4 && l.dpd<30 && !contact && status==="normal";
+    // Сопровождение передано, но первый контакт остаётся за действующим менеджером сделки.
+    let caller=row.owner_id;
+    if(needs&&assigned&&row.deal_id){
+      const manager=get("SELECT u.id FROM users u JOIN deals d ON d.owner_id=u.id WHERE d.id=? AND u.disabled=0",row.deal_id);
+      const staff=manager&&org.context(manager);
+      if(staff?.hasRole("manager")&&staff.permits("tasks",{owner_id:manager.id,stage:"monitoring"}))caller=manager.id;
+    }
     const jobs=events.filter(e=>e.kind==="task"&&!events.some(t=>t.prior===e.id));
     const actions=[];
     if(type==="deal"){
@@ -78,16 +94,17 @@ function servicing(db,contracts,ledger,org,deals){
         if(u.full||u.id===route.owner && u.hasRole("spa") && u.permits("tasks"))actions.push("accept");
       }else{
         if(status==="accepted" && l.version && !l.overdue && (u.full||u.hasRole("spa")&&canTask))actions.push("return");
-        if(status==="normal"&&l.dpd>=30&&canTask){
+        if(start&&canTask&&(u.full||u.hasRole("manager")&&u.permits("edit",target)))actions.push("assign");
+        else if(status==="normal"&&l.dpd>=30&&canTask){
           if(u.full||u.hasRole("monitor")&&u.permits("portfolio",target))actions.push("refer");
-          else if(u.hasRole("manager"))actions.push("assign");
+          else if(!assigned&&u.hasRole("manager"))actions.push("assign");
         }
-        if(canTask)actions.push("contact",...(l.overdue?["promise"]:[]));
+        if(canTask||needs&&caller===u.id&&u.hasRole("manager")&&u.permits("tasks"))actions.push("contact",...(l.overdue?["promise"]:[]));
       }
     }
     if(canTask&&type!=="deal")actions.push("task");
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
-    return {events,status,route,owner,contact,promise,left,needs,jobs,actions,episode,version:l?.version||0};
+    return {events,status,route,owner,caller,start,assigned,next:l?.next,contact,promise,left,needs,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -98,7 +115,7 @@ function servicing(db,contracts,ledger,org,deals){
       const s=state(u,type,row,l),kind=f.kind,note=(f.note||"").trim();
       check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
       check(s.actions.includes(kind),"Действие недоступно.",403);
-      check(note.length<=1000 && (note||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
+      check(note.length<=1000 && (note||kind==="assign"&&s.start||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
       if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
       if(kind==="promise"){amount=cents(f.amount);check(amount<=l.overdue,"Обещание превышает текущий долг.");}
@@ -108,7 +125,7 @@ function servicing(db,contracts,ledger,org,deals){
       }
       if(kind==="request"||kind==="refer"||kind==="assign"){
         owner=Number(f.owner);
-        check(people(kind==="request"?"analyst":kind==="assign"?"monitor":"spa").some(a=>a.id===owner),"Выберите сотрудника.");
+        check((kind!=="assign"||owner!==row.owner_id)&&people(kind==="request"?"analyst":kind==="assign"?"monitor":"spa").some(a=>a.id===owner),"Выберите сотрудника.");
       }
       let details;
       if(type==="deal"){
@@ -160,10 +177,15 @@ function servicing(db,contracts,ledger,org,deals){
       const l=ledger.read(c,undefined,true),s=state(u,"contract",c,l);
       const label=c.name+" · № "+c.number,href="/contracts/"+c.id+"#work";
       const item=(text,who=c.owner_id,deadline=null,kind="debt")=>add(label,href,text,who,deadline,kind);
+      if(s.start)item("Передать в мониторинг",c.owner_id,null,"service");
+      else if(s.assigned&&s.status==="normal"&&!l.version)
+        add(label,"/contracts/"+c.id+"#payments","Проверить поступление графика",c.owner_id,null,"service");
+      else if(s.assigned&&s.status==="normal"&&l.next&&!l.overdue)
+        add(label,"/contracts/"+c.id+"#payments","Проверить платёж · "+money(l.next.remaining),c.owner_id,l.next.due,"payment");
       if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА · "+money(l.overdue):"Ожидает приёма в СПА",s.route.owner);
       else if(s.status==="accepted")item(l.overdue?"В работе СПА · "+money(l.overdue):"Подтвердить возврат");
       else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
-      else if(s.needs)item("Связаться с клиентом · "+money(l.overdue));
+      else if(s.needs)item("Связаться с клиентом · "+money(l.overdue),s.caller);
       if(s.left && l.overdue)item("Проверить обещание · "+money(s.left),c.owner_id,s.promise.due,"promise");
       for(const j of s.jobs)item(j.note,j.owner,j.due,"task");
     }
@@ -193,7 +215,7 @@ function servicing(db,contracts,ledger,org,deals){
   function model(u,type,row){
     const s=state(u,type,row,type==="contract"?ledger.read(row,undefined,true):null);
     const role=s.actions.some(k=>k==="request"||k==="route")?"analyst":s.actions.includes("refer")?"spa":s.actions.includes("assign")?"monitor":null;
-    return {...s,employee:u.id,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role):[]};
+    return {...s,employee:u.id,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
   }
   function requested(u,d){
     if(!d||!u.hasRole("analyst")||!u.permits("review")||!UW.stages.includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;

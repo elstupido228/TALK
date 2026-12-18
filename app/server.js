@@ -739,7 +739,7 @@ function createApp(db, opts = {}) {
           basis=require("./underwriting").evidence(current,client,classes,files.byDeal(id));
           work.record(user,type,current,f,basis);
         }else work.record(user,type,row,f);
-        return done(res,type==="deal"&&!user.visible(deals.get(id))?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work","Результат сохранён.");
+        return done(res,type==="deal"&&!user.visible(deals.get(id))?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work",f.kind==="assign"?"Договор передан в мониторинг.":"Результат сохранён.");
       }catch(e){
         if(!e.status)throw e;
         res.setHeader("X-Work-Error",encodeURIComponent(e.message));

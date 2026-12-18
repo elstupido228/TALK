@@ -36,7 +36,7 @@ function registerStore(db) {
   const preparing=id=>get("SELECT kind FROM work_events WHERE deal_id=? ORDER BY id DESC LIMIT 1",id)?.kind==="approved";
   let pending=()=>false;
   const visible=(u,c)=>!!c && (u.permits("read",{owner_id:c.owner_id,stage:"monitoring"}) ||
-    (u.hasRole?.("spa") && u.permits("tasks") && pending(u,c)));
+    ((u.hasRole?.("spa")||u.hasRole?.("manager")) && u.permits("tasks") && pending(u,c)));
   const list=(u,id)=>db.prepare("SELECT * FROM contracts WHERE client_id=? ORDER BY signed DESC,id DESC").all(id).filter(c=>visible(u,c));
   function check(ok,message,status=400) {
     if(!ok) throw Object.assign(new Error(message),{status});

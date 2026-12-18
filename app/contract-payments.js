@@ -71,16 +71,17 @@ function paymentsStore(db,model) {
     if(!current)return {version:0,day,schedule:[],payments:[]};
     const {schedule,payments}=JSON.parse(current.body);
     const time=F.dnum(day);
-    let sum=0,paid=0,due=0,oldest;
+    let sum=0,paid=0,due=0,oldest,next;
     for(const p of payments)if(p.date<=day)paid+=p.amount;
     for(const x of schedule){
       sum+=x.amount;
+      if(sum>paid && (!next||next.due===x.due))next={due:x.due,remaining:sum-paid};
       if(x.due<day){
         due=sum;
         if(!oldest && sum>paid)oldest=x.due;
       }
     }
-    const totals={oldest:oldest||null,version:current.version,day,total:sum,paid,overdue:Math.max(0,due-paid),balance:Math.max(0,sum-paid),dpd:oldest?time-F.dnum(oldest):0};
+    const totals={...(summary&&next?{next}:{}),oldest:oldest||null,version:current.version,day,total:sum,paid,overdue:Math.max(0,due-paid),balance:Math.max(0,sum-paid),dpd:oldest?time-F.dnum(oldest):0};
     if(summary)return totals;
     const rub=x=>({...x,contract:row.id,amount:x.amount/100});
     const idx=F.prepare({today:day,clients:[{client:row.client_id,since:row.signed}],

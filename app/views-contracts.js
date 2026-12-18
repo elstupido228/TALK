@@ -27,7 +27,7 @@ function page(user,c,m) {
       ${deal?`<a class="ct-back" href="/deals/${deal.id}">Сделка №${deal.id}</a>`:row.deal_id?"":"<p class='muted'>Без исходной сделки</p>"}
       <h2>Предметы лизинга · ${items.length}</h2>
       <ol>${items.map(name=>`<li>${esc(name)}</li>`).join("")}</ol>
-    </section>${require("./views-payments").paymentsPanel(m,money,date)}${require("./views-service").panel(m.work)}`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
+    </section>${m.work?.start?require("./views-service").panel(m.work):""}${require("./views-payments").paymentsPanel(m,money,date)}${m.work?.start?"":require("./views-service").panel(m.work)}`:`<form class="panel ct-form" method="post" action="/clients/${c.id}/contracts" data-draft>
       ${error?`<p class="ferr" role="alert">${esc(error)}</p>`:""}
       <label>Исходная сделка<select name="deal" required>
         ${options.length&&!v.deal?'<option value="" disabled selected>Выберите вариант</option>':""}

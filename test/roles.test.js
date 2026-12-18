@@ -670,3 +670,56 @@ test("Изменение условий требует возврата на о�
   await view(4);
   assert.match((await req("/deals/5")).text,/Служба А/);
 });
+
+test("Подписанный договор — передача, контроль графика и смена платежа",async t=>{
+  const {db,one,req,view,step}=await approvalFixture(t);
+  const today=require("../app/tasks").today(),token=()=>require("node:crypto").randomUUID();
+  await view(1);
+  assert.equal((await step("approved",{authority:"Демо",reference:"Решение 17",decided:today})).code,303);
+  assert.equal((await step("handoff")).code,303);
+  assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-17",signed:today,amount:60000,items:"Техника"})).code,303);
+  const id=one("select id from contracts where deal_id=5").id,path="/contracts/"+id;
+  const owner=one("select employee from assignments where role='monitor'").employee;
+  const assign={kind:"assign",last:0,version:0,owner,token:token()};
+  assert.match((await req("/tasks")).text,/Передать в мониторинг/);
+  assert.equal((await req(path+"/work",{...assign,owner:one("select employee from assignments where role='analyst'").employee})).code,400);
+  await view(5);
+  assert.equal((await req(path)).code,403);
+  await view(1);
+  assert.equal((await req(path+"/work",assign)).code,303);
+  assert.equal((await req(path)).code,403);
+  assert.match((await req("/deals/list?set=contract")).text,/QA-17/);
+  await view(5);
+  assert.match((await req("/tasks")).text,/Проверить поступление графика/);
+  const schedule=[{due:today,amount:10000},{due:today,amount:20000},{due:"2099-12-01",amount:30000}];
+  const pay=async(version,amount)=>assert.equal((await req("/api"+path+"/payments",JSON.stringify({
+    version,full:true,schedule,payments:[{date:today,amount}]
+  }))).code,200);
+  await pay(0,12000);
+  const tasks=async()=>(await req("/tasks")).text.replace(/\s/g,"");
+  assert.doesNotMatch(await tasks(),/Проверитьпоступлениеграфика/);
+  assert.match(await tasks(),/Проверитьплатёж·18000,00/);
+  await pay(1,30000);
+  assert.match(await tasks(),/Проверитьплатёж·30000,00/);
+  await pay(2,60000);
+  assert.doesNotMatch(await tasks(),/Проверитьплатёж/);
+  const ago=n=>new Date(Date.parse(today)-n*86400000).toISOString().slice(0,10);
+  db.prepare("UPDATE contracts SET signed=? WHERE id=?").run(ago(60),id);
+  let version=3;
+  for(const days of [3,4,29,30,5]){
+    await view(5);
+    assert.equal((await req("/api"+path+"/payments",JSON.stringify({
+      version:version++,full:true,schedule:[{due:ago(days),amount:60000}],payments:[]
+    }))).code,200);
+    assert.doesNotMatch(await tasks(),/Связатьсясклиентом/);
+    if(days===30)assert.match(await tasks(),/ПроверитьнаправлениевСПА/);
+    await view(1);
+    const needs=days>=4&&days<30;
+    assert.equal((await tasks()).includes("Связатьсясклиентом"),needs);
+    assert.equal((await req(path)).code,needs?200:403);
+  }
+  const last=one("select max(id) id from work_events where contract_id="+id).id;
+  assert.equal((await req(path+"/work",{kind:"contact",note:"Обсудили оплату",version,last,token:token()})).code,303);
+  assert.equal((await req(path)).code,403);
+  assert.doesNotMatch(await tasks(),/Связатьсясклиентом/);
+});
