@@ -80,11 +80,11 @@ test("дашборд: показатели, сделки по стадиям, п
   assert.ok(!html.includes(">Пользователи<"), "куратору пункт «Пользователи» не показывается");
 });
 
-test("схема процесса: восемь стадий, рабочие — заявка, оценка клиента и мониторинг", async () => {
+test("схема процесса: восемь стадий, рабочие — заявка, оценка клиента, согласование, решение и мониторинг", async () => {
   const cookie = sid(await login("curator@example.test", PASS, "10.0.0.2"));
   const html = await (await req("/process", { cookie })).text();
   assert.strictEqual((html.match(/<li class="stage /g) || []).length, 8);
-  assert.deepStrictEqual([...html.matchAll(/<li class="stage working" id="(\w+)"/g)].map((m) => m[1]), ["application", "assessment", "monitoring"]);
+  assert.deepStrictEqual([...html.matchAll(/<li class="stage working" id="(\w+)"/g)].map((m) => m[1]), ["application", "assessment", "approval", "decision", "monitoring"]);
 });
 
 test(`неверный пароль: блокировка после ${LOCK.max_per_email} попыток, даже с верным паролем`, async () => {

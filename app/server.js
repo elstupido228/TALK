@@ -107,7 +107,8 @@ function createApp(db, opts = {}) {
   const contracts=require("./contracts").registerStore(db);
   const {paymentsStore,lines}=require("./contract-payments");
   const ledger=paymentsStore(db,ews.model);
-  const work=require("./servicing").servicing(db,contracts,ledger,org);
+  const approval=require("./approval");
+  const work=require("./servicing").servicing(db,contracts,ledger,org,deals);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,signed:!!contracts.byDeal(d.id)}));
@@ -495,6 +496,8 @@ function createApp(db, opts = {}) {
         if (!deals.STAGE_IDS.includes(body.stage)) return H.sendJson(res, 400, { error: { code: "bad_request", message: "Неизвестная стадия." } });
         if (deals.get(+dm[1])?.archived_at) return H.sendJson(res, 409, { error: { code: "archived", message: "Сделка в архиве — сначала верните её из архива." } });
         if (deals.get(+dm[1])?.outcome) return H.sendJson(res, 409, { error: { code: "refused", message: "Сделка закрыта отказом — сначала верните её в работу." } });
+        const guard=approval.transitions(user,deals.get(+dm[1]),body.stage);
+        if(guard)return H.sendJson(res,409,{error:{message:guard}});
         if(work.outstanding(+dm[1]))return H.sendJson(res,409,{error:{message:"Закончите рассмотрение или отзовите запрос в сделке."}});
         const d = deals.move(+dm[1], body.stage, user.id);
         return d ? H.sendJson(res, 200, { deal: d }) : H.sendJson(res, 404, { error: { code: "not_found", message: "Нет такой сделки." } });
@@ -588,6 +591,7 @@ function createApp(db, opts = {}) {
         }
         try {
           const v = dealFields(f);
+          if(approval.managed(user))v.approval_status=deal.approval_status;
           if(user.limited && !deal.client_id && !v.inn && v.client.name){
             const existing=clients.list(v.client.name).find(c=>!c.inn && norm(c.name)===norm(v.client.name));
             if(existing && !accessibleClient(user,existing,true))return forbidden();
@@ -696,6 +700,8 @@ function createApp(db, opts = {}) {
         if (!deals.STAGE_IDS.includes(stage)) return H.send(res, 400, V.errorPage(user, 400, "Неизвестная стадия."));
         if (deal.archived_at) return H.send(res, 409, V.errorPage(user, 409, "Сделка в архиве — сначала верните её из архива."));
         if (deal.outcome) return H.send(res, 409, V.errorPage(user, 409, "Сделка закрыта отказом — сначала верните её в работу."));
+        const guard=approval.transitions(user,deal,stage);
+        if(guard)return H.send(res,409,V.errorPage(user,409,guard));
         if(work.outstanding(deal.id))return H.send(res,409,V.errorPage(user,409,"Закончите рассмотрение или отзовите запрос в сделке."));
         deals.move(deal.id, stage, user.id);
         return done(res, `/deals/${deal.id}`, stage === deal.stage ? "Стадия не изменилась." : `Стадия изменена: «${deals.stageTitle(deal.stage)}» → «${deals.stageTitle(stage)}»`);
@@ -724,7 +730,7 @@ function createApp(db, opts = {}) {
           return done(res,path+"#payments",l.version?"Оплата учтена.":"Создан условный график.");
         }
         let basis;
-        if(type==="deal"&&["clarify","review"].includes(f.kind)){
+        if(type==="deal"&&["clarify","review","route","opinion","ready","approved","denied"].includes(f.kind)){
           const client=row.inn?await checkClient(user,row.inn):null;
           const current=deals.get(id);
           if(!user.visible(current)||current.inn!==row.inn||current.owner_id!==row.owner_id||current.stage!==row.stage)
@@ -733,7 +739,7 @@ function createApp(db, opts = {}) {
           basis=require("./underwriting").evidence(current,client,classes,files.byDeal(id));
           work.record(user,type,current,f,basis);
         }else work.record(user,type,row,f);
-        return done(res,type==="deal"&&!user.visible(row)?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work","Результат сохранён.");
+        return done(res,type==="deal"&&!user.visible(deals.get(id))?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work","Результат сохранён.");
       }catch(e){
         if(!e.status)throw e;
         res.setHeader("X-Work-Error",encodeURIComponent(e.message));

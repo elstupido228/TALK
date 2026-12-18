@@ -2,10 +2,12 @@ const {esc}=require("./http");
 const {randomUUID}=require("node:crypto");
 const {titles}=require("./servicing");
 const {decisions,pending}=require("./underwriting");
+const flow=require("./approval");
+const {today}=require("./tasks");
 const {mln}=require("./format");
 
-const labels={request:"Запросить заключение",reply:"Ответить андеррайтеру",withdraw:"Отозвать запрос",review:"Дать заключение",clarify:"Запросить уточнение",ack:"Отметить как рассмотренное"};
-const hints={request:"Вопрос андеррайтеру, если есть",reply:"Что уточнили или изменили",withdraw:"Причина отзыва",review:"Основание рекомендации",clarify:"Что менеджеру нужно уточнить"};
+const labels={route:"Передать на согласование",opinion:"Добавить заключение службы",ready:"Передать к решению",revise:"Вернуть на оценку",approved:"Зарегистрировать одобрение",denied:"Зарегистрировать отказ",request:"Запросить заключение",reply:"Ответить андеррайтеру",withdraw:"Отозвать запрос",review:"Дать заключение",clarify:"Запросить уточнение",ack:"Отметить как рассмотренное"};
+const hints={opinion:"Замечания или условия, если есть",revise:"Что требуется доработать",approved:"Дополнительные условия, если есть",denied:"Причина отказа",request:"Вопрос андеррайтеру, если есть",reply:"Что уточнили или изменили",withdraw:"Причина отзыва",review:"Основание рекомендации",clarify:"Что менеджеру нужно уточнить"};
 const stamp=at=>new Date(at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",dateStyle:"short",timeStyle:"short"});
 const hidden=(key,val)=>`<input type="hidden" name="${key}" value="${esc(String(val))}">`;
 function materials(f){
@@ -19,6 +21,8 @@ function event(e,s){
   const facts=e.evidence&&JSON.parse(e.evidence);
   return `<article class="uw-event">
     <b>${titles[e.kind]}${e.recommendation?" · "+decisions[e.recommendation]:""}</b>
+    ${e.department?`<p>${esc(e.department)} · ${flow.results[e.result]}</p>`:""}
+    ${e.authority?`<p>${esc(e.authority)} · ${esc(e.reference)} от ${e.decided.split("-").reverse().join(".")}</p>`:""}
     ${e.note?`<p>${esc(e.note)}</p>`:""}
     ${e.conditions?`<p><b>Условия</b> · ${esc(e.conditions)}</p>`:""}
     <span class="muted">${esc(e.name||"Сотрудник")}${e.owner!==e.employee&&e.recipient?" → "+esc(e.recipient):""} · ${stamp(e.at)}</span>
@@ -30,37 +34,57 @@ function event(e,s){
     </details>`:""}
   </article>`;
 }
-function panel(s,d){
+function panel(s,d,sign=""){
   if(!s)return "";
-  const last=s.events[0],actions=s.actions.filter(k=>k!=="request"||s.people.length);
+  const last=s.events[0],ref=flow.review(s.events),changed=ref?.revision&&ref.revision!==s.revision;
+  const actions=s.actions.filter(k=>{
+    if(k==="route")return !changed&&s.people.length;
+    if(k==="request")return s.people.length;
+    if(changed&&["opinion","ready","approved","denied"].includes(k))return false;
+    return true;
+  });
   if(!actions.length&&!last)return "";
   function form(k){
-    const select=k==="request"?(s.people.length===1?hidden("owner",s.people[0].id)+`<p>Андеррайтер · ${esc(s.people[0].name)}</p>`:
-      `<label>Андеррайтер<select name="owner" required><option value="">Выберите сотрудника</option>${s.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`):"";
-    const submit={review:pending(last)?"Передать заключение":"Сохранить заключение",reply:"Отправить ответ",request:"Отправить запрос",clarify:"Вернуть на уточнение"};
+    const responsible=k==="route"&&s.people.find(p=>p.id===ref?.employee)||s.people[0];
+    const select=["request","route"].includes(k)?(s.people.length===1?hidden("owner",responsible.id)+`<p>Андеррайтер · ${esc(responsible.name)}</p>`:
+      `<label>Андеррайтер<select name="owner" required><option value="">Выберите сотрудника</option>${s.people.map(p=>`<option value="${p.id}" ${k==="route"&&p.id===ref?.employee?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label>`):"";
+    const submit={route:"Начать согласование",opinion:"Сохранить результат",approved:"Перейти к подготовке договора",denied:"Закрыть с отказом",review:pending(last)?"Передать заключение":"Сохранить заключение",reply:"Отправить ответ",request:"Отправить запрос",clarify:"Вернуть на уточнение"};
     const content=`<form class="ct-form" method="post" action="/deals/${d.id}/work" data-draft data-snapshot="uw-${s.employee}-${k}-${last?.id||0}">
       ${hidden("kind",k)}${hidden("token",randomUUID())}${hidden("last",last?.id||0)}${hidden("version",0)}${hidden("revision",s.revision)}
       ${select}
+      ${k==="opinion"?`<label>Служба<input name="department" maxlength="100" required placeholder="Название службы"></label>
+      <label>Результат<select name="result" required><option value="">Выберите результат</option>${Object.entries(flow.results).map(([v,title])=>`<option value="${v}">${title}</option>`).join("")}</select></label>`:""}
+      ${["approved","denied"].includes(k)?`<label>Кто принял решение<input name="authority" maxlength="120" required></label>
+        <label>Основание<input name="reference" maxlength="150" placeholder="Например, протокол № 12" required></label>
+        <label>Дата решения<input type="date" name="decided" max="${today()}" required></label>`:""}
       ${k==="review"?`<label>Рекомендация<select required name="recommendation"><option value="">Выберите вывод</option>${Object.entries(decisions).map(([v,title])=>`<option value="${v}">${title}</option>`).join("")}</select></label>
         <label data-conditions>Условия поддержки<textarea name="conditions" maxlength="1000" rows="2"></textarea></label>`:""}
-      ${hints[k]?`<label>${hints[k]}<textarea name="note" rows="3" maxlength="1000" ${k==="request"?"":"required"}></textarea></label>`:""}
-      <button class="btn${k==="withdraw"?"":" primary"}" data-busy-text="Сохраняю…">${submit[k]||labels[k]}</button>
+      ${hints[k]?`<label>${hints[k]}<textarea name="note" rows="3" maxlength="1000" ${["request","opinion","approved"].includes(k)?"":"required"}></textarea></label>`:""}
+      <button class="btn${["withdraw","ack","revise"].includes(k)?"":k==="denied"?" danger":" primary"}" ${k==="denied"?'data-confirm="Закрыть сделку с отказом по зарегистрированному решению?"':""} data-busy-text="Сохраняю…">${submit[k]||labels[k]}</button>
     </form>`;
-    return k==="ack"?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
+    return ["ack","ready"].includes(k)||k==="route"&&s.people.length===1?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
   }
   const reviewing=actions.includes("review");
-  const title=pending(last)?(reviewing?"Рассмотрение заявки":"На рассмотрении"):last?.kind==="clarify"?"Нужно уточнение":"Заключение по заявке";
+  const title=flow.active(last)?"Согласование служб":last?.kind==="ready"?"Решение по заявке":last?.kind==="approved"?"Основание договора":last?.kind==="revise"?"Заявка на доработке":pending(last)?(reviewing?"Рассмотрение заявки":"На рассмотрении"):last?.kind==="clarify"?"Нужно уточнение":"Заключение по заявке";
+  const round=!!last?.review_id&&!!ref;
   const recent=s.events.slice(0,last?.kind==="reply"||last?.kind==="ack"?2:1);
-  const old=s.events.slice(recent.length);
+  const old=last?.kind==="opinion"?s.events:s.events.slice(recent.length);
+  const opinions=round?s.events.filter(e=>e.review_id===ref.id&&e.kind==="opinion"):[];
+  const summary=opinions.map(e=>`<div class="approval-result"><b>${esc(e.department)}</b> · ${flow.results[e.result]}${e.note?`<p>${esc(e.note)}</p>`:""}</div>`).join("");
   return `<section class="panel wide svc uw" id="work"><h2>${title}</h2>
-    ${recent.map(e=>event(e,s)).join("")}
-    ${recent.some(e=>e.kind==="review"&&e.revision&&e.revision!==s.revision)?'<p class="ferr">После заключения изменились данные заявки или материалы. Сверьте основание.</p>':""}
+    ${last?.kind==="ready"?'<p>Укажите уже принятое решение уполномоченного органа и его основание.</p>':""}
+    ${!last&&actions.includes("request")?'<p>Запросите заключение андеррайтера, чтобы передать заявку на согласование служб.</p>':""}
+    ${recent.filter(e=>e.kind!=="opinion").map(e=>event(e,s)).join("")}
+    ${last?.kind==="approved"?sign:""}
+    ${round&&(flow.active(last)||last.kind==="ready")?`<p>Рекомендация · <b>${decisions[ref.recommendation]}</b></p>${ref.conditions?`<p>${esc(ref.conditions)}</p>`:""}${summary}`:""}
+    ${changed?'<p class="ferr">После заключения изменились данные заявки или материалы. Сверьте основание.</p>':""}
     ${reviewing?`${materials(s.facts)}
       <nav class="uw-links" aria-label="Материалы заявки">
         ${d.inn?`<a href="/check?inn=${esc(d.inn)}&amp;deal=${d.id}">Проверить клиента</a>`:""}
         <a href="#docs">Документы · ${s.facts.documents.length}</a><a href="/calc#deal=${d.id}">Расчёт класса</a>
       </nav>${!pending(last)?"<p>Менеджер не назначен. После заключения руководителю будет доступно назначение ответственного.</p>":""}`:""}
     ${actions.includes("withdraw")?'<p class="muted">Сменить стадию можно после заключения или отзыва запроса.</p>':""}
+    ${actions.includes("ready")?'<p class="muted">Передайте заявку, когда получены все необходимые заключения.</p>':""}
     ${actions.map(form).join("")}
     ${old.length?`<details><summary>История рассмотрения · ${old.length}</summary>${old.map(e=>event(e,s)).join("")}</details>`:""}
   </section>`;

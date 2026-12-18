@@ -649,3 +649,7 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 .uw .ct-form [hidden] {display:none}
 .uw .ct-form button {justify-self:start;min-height:44px;white-space:normal}
 .uw :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+
+.uw .approval-result {padding:10px 0;border-top:1px solid var(--line);white-space:pre-line}
+.uw .approval-result p {color:var(--text)}
+.uw > .btn {margin:8px 0 12px}

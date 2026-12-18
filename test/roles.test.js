@@ -413,9 +413,13 @@ test("Договоры — очередь, обещание, приём СПА, 
   assert.match((await req("/tasks")).text,/Проверить обещание · 30\s000/);
 });
 test("Продажи — учитывается сумма подписи, смена стадии не создаёт продажи",async t=>{
-  const {login}=await setup(t,true),req=await login();
-  await req("/roles",{op:"view",assignment:1});
-  assert.equal((await req("/deals/5/stage",{stage:"contract"})).code,303);
+  const {req,step,view,one}=await approvalFixture(t);
+  await view(1);
+  assert.equal((await req("/deals/5/stage",{stage:"contract"})).code,409);
+  assert.equal((await req("/api/deals/5/stage",JSON.stringify({stage:"contract"}))).code,409);
+  assert.equal((await step("approved",{authority:"Демо",reference:"Решение 12",decided:require("../app/tasks").today()})).code,303);
+  assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"contract");
+  assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-00",signed:"2020-01-01",amount:58000000,items:"Техника"})).code,409);
   assert.match((await req("/")).text,/Заключено за месяц<\/span><b>0/);
   assert.match((await req("/clients/5/contracts?deal=5")).text,/value="60000000"/);
   assert.equal((await req("/clients/5/contracts",{deal:5,number:"QA-06",signed:require("../app/tasks").today(),amount:58000000,items:"Техника"})).code,303);
@@ -592,4 +596,69 @@ test("У заявки андеррайтера без запроса руков�
   assert.match(result,/Не поддерживать/);
   assert.doesNotMatch(result,/После заключения изменились/);
   assert.equal(one("select outcome from deals where id=3").outcome,null);
+});
+
+async function approvalFixture(t,finish=true){
+  const {db,one,login}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where role='analyst'").employee;
+  const step=async(kind,extra={})=>{
+    const html=(await req("/deals/5")).text;
+    const revision=html.match(/name="revision" value="([a-f0-9]+)"/)?.[1];
+    const last=one("select max(id) id from work_events where deal_id=5").id||0;
+    return req("/deals/5/work",{kind,owner,last,version:0,revision,token:require("node:crypto").randomUUID(),...extra});
+  };
+  await view(1);
+  assert.equal((await req("/deals/5/stage",{stage:"contract"})).code,409);
+  assert.equal((await step("request")).code,303);
+  await view(4);
+  assert.equal((await step("review",{note:"Условия проверены",recommendation:"support"})).code,303);
+  await view(1);
+  assert.equal((await step("route")).code,303);
+  assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"approval");
+  if(finish){
+    await view(4);
+    assert.equal((await step("opinion",{department:"Служба А",result:"clear"})).code,303);
+    assert.equal((await step("ready")).code,303);
+  }
+  return {db,one,req,view,step};
+}
+test("Службы — права, замечания, повторы, отказ без продажи",async t=>{
+  const {one,req,view,step}=await approvalFixture(t,false);
+  assert.equal((await step("opinion",{department:"Служба",result:"clear"})).code,403);
+  await view(4);
+  assert.match((await req("/")).text,/Собрать заключения служб/);
+  assert.equal((await step("ready")).code,403);
+  const a={department:"Служба А",result:"remarks"};
+  assert.equal((await step("opinion",a)).code,400);
+  const token=require("node:crypto").randomUUID();
+  for(let i=0;i<2;i++)assert.equal((await step("opinion",{...a,note:"Сверить",token})).code,303);
+  assert.equal((await step("opinion",{department:"служба  а",result:"clear"})).code,409);
+  assert.equal((await step("opinion",{department:"Служба Б",result:"clear"})).code,303);
+  assert.equal(one("SELECT count(*) n FROM approval_details WHERE department IS NOT NULL").n,2);
+  assert.equal((await step("ready")).code,303);
+  assert.equal((await req("/deals/5")).code,404);
+  await view(1);
+  assert.match((await req("/")).text,/Зарегистрировать решение/);
+  assert.equal((await step("approved")).code,400);
+  const basis={authority:"Демо",reference:"№ 8",decided:"2999-01-01"};
+  assert.equal((await step("approved",basis)).code,400);
+  basis.decided=require("../app/tasks").today();
+  assert.equal((await step("denied",basis)).code,400);
+  assert.equal((await step("denied",{...basis,note:"Риск"})).code,303);
+  assert.equal(one("SELECT outcome FROM deals WHERE id=5").outcome,"refused");
+  assert.equal(one("SELECT count(*) n FROM contracts WHERE deal_id=5").n,0);
+  assert.doesNotMatch((await req("/tasks")).text,/Зарегистрировать решение/);
+});
+test("Изменение условий требует возврата на оценку, предыдущие ответы сохранены",async t=>{
+  const {db,one,req,view,step}=await approvalFixture(t);
+  await view(1);
+  db.prepare("UPDATE deals SET advance_pct=45 WHERE id=5").run();
+  assert.equal((await step("approved",{authority:"Демо",reference:"№ 8",decided:require("../app/tasks").today()})).code,409);
+  assert.equal((await step("revise",{note:"Пересчитать аванс"})).code,303);
+  assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"assessment");
+  assert.match((await req("/tasks")).text,/Доработать заявку/);
+  assert.equal((await step("request")).code,303);
+  await view(4);
+  assert.match((await req("/deals/5")).text,/Служба А/);
 });

@@ -280,7 +280,7 @@ ${acts ? `<p class="actions">${acts}</p>` : ""}
 
 // form: {values, errors, conflict: {fields: [{label, key, theirs, mine}], by, at}} — после неудачной отправки.
 // orig — значения сделки на момент показа формы: по ним сервер узнаёт чужую правку (см. server.js).
-function dealParameters(d) {
+function dealParameters(d,managed) {
   const value = (x, suffix = "") => x === null || x === undefined || x === "" ? "—" : `${esc(String(x))}${suffix}`;
   const mlnValue = (x) => x === null || x === undefined || x === "" ? "—" : `${numInput(x)} млн руб.`;
   const pctValue = (x) => x === null || x === undefined || x === "" ? "—" : `${numInput(x)} %`;
@@ -290,14 +290,14 @@ function dealParameters(d) {
     ["Срок лизинга", value(d.term_months, " мес.")], ["Аванс", pctValue(d.advance_pct)],
     ["ПНР / СМР", value(d.works_scope)], ["Предварительная ставка фондирования", pctValue(d.funding_rate_pct)],
     ["Маржа", pctValue(d.margin_pct)], ["Поручитель", value(d.guarantor)],
-    ["ИНН поручителя", value(d.guarantor_inn)], ["Статус согласования", value(d.approval_status)],
+    ["ИНН поручителя", value(d.guarantor_inn)], ...(!managed?[["Статус согласования", value(d.approval_status)]]:[]),
   ];
   const flags = [d.cls === 1 && "класс 1", d.cls === 3 && "класс 3", d.stop_factor && "стоп-фактор"].filter(Boolean);
   return `<section class="panel"><h2>Параметры сделки</h2><dl class="kv">${fields.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
   <p class="muted small">${flags.length ? `Требуется экспертная проверка: ${flags.join(", ")}.` : "По классу и стоп-факторам экспертная проверка не требуется."} Порог крупной сделки задаётся ТАЛК.</p></section>`;
 }
 
-function editForm(d, form = {}) {
+function editForm(d, form = {}, managed=false) {
   const v = form.values || { inn: d.inn, asset: d.asset, amount: numInput(d.amount_mln), term: d.term_months, comment: d.comment, asset_cost: numInput(d.asset_cost_mln), delivery_due: d.delivery_due, advance_pct: numInput(d.advance_pct), works_scope: d.works_scope, funding_rate_pct: numInput(d.funding_rate_pct), margin_pct: numInput(d.margin_pct), guarantor: d.guarantor, guarantor_inn: d.guarantor_inn, approval_status: d.approval_status };
   const E = fieldErr(form.errors), c = form.conflict;
   const show = (k, x) => (x === null || x === undefined || x === "" ? "—" : k === "amount_mln" ? mln(x) : k === "term_months" ? `${x} мес.` : k === "comment" ? `«${esc(String(x).slice(0, 80))}»` : esc(x));
@@ -319,7 +319,7 @@ ${c ? `<div class="notice" role="alert"><p>Пока вы редактирова�
   <label for="ed-margin">Маржа, %<input id="ed-margin" name="margin_pct" inputmode="decimal" value="${esc(v.margin_pct ?? "")}"${E.bad("margin_pct", "ed-margin")}>${E.msg("margin_pct", "ed-margin")}</label>
   <label for="ed-guarantor">Поручитель<input id="ed-guarantor" name="guarantor" maxlength="200" value="${esc(v.guarantor ?? "")}"></label>
   <label for="ed-guarantor-inn">ИНН поручителя<input id="ed-guarantor-inn" name="guarantor_inn" inputmode="numeric" value="${esc(v.guarantor_inn ?? "")}"${E.bad("guarantor_inn", "ed-guarantor-inn")}>${E.msg("guarantor_inn", "ed-guarantor-inn")}</label>
-  <label for="ed-approval">Статус согласования<select id="ed-approval" name="approval_status"><option value="">не указан</option>${["На согласовании", "Рассмотрено", "Одобрено", "Отклонено", "Передано на мониторинг"].map((s) => `<option${s === v.approval_status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+  ${managed?"":`<label for="ed-approval">Статус согласования<select id="ed-approval" name="approval_status"><option value="">не указан</option>${["На согласовании", "Рассмотрено", "Одобрено", "Отклонено", "Передано на мониторинг"].map((s) => `<option${s === v.approval_status ? " selected" : ""}>${s}</option>`).join("")}</select></label>`}
   <label class="wide">Примечание к сделке (видно под заголовком; звонки и договорённости — в ленте)<textarea name="comment" rows="2" maxlength="500">${esc(v.comment ?? "")}</textarea></label>
   <p class="muted small wide">При смене ИНН клиент будет проверен заново. Все изменения попадают в историю.</p>
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
@@ -361,7 +361,9 @@ function refuseForm(d, stop, form = {}) {
 function dealPage(user, m) {
   const d = m.deal;
   const i = STAGES.findIndex((s) => s.id === d.stage);
-  const next = !m.sale && d.stage!=="contract" && FORWARD.includes(d.stage) && d.stage !== "monitoring" ? STAGES[i + 1] : null;
+  const approval=require("./approval");
+  const managed=approval.managed(user);
+  const next = !(managed&&["assessment","approval","decision"].includes(d.stage))&&!m.sale && d.stage!=="contract" && FORWARD.includes(d.stage) && d.stage !== "monitoring" ? STAGES[i + 1] : null;
   // события после выдачи: отдельные кнопки с подтверждением, не главное действие
   const title = (id) => STAGES.find((s) => s.id === id).title;
   const event = (to, label, effect) => `<button type="submit" formnovalidate name="stage" value="${to}" data-confirm="${esc(`${label}: сделка «${d.title}» перейдёт на стадию «${title(to)}». ${effect}`)}">${label}</button>`;
@@ -371,7 +373,7 @@ function dealPage(user, m) {
     overdue_30plus: [event("monitoring", "Задолженность урегулирована", "Она вернётся в мониторинг.")],
   }[d.stage] || [];
   const stop = d.stop_factor && !d.outcome && PIPE.includes(d.stage);
-  const waiting=require("./underwriting").blocked(m.work?.events[0]);
+  const waiting=require("./underwriting").blocked(m.work?.events[0])||approval.active(m.work?.events[0])||m.work?.events[0]?.kind==="ready";
   const ed = m.canEdit && !d.archived_at && !m.sale; // сделка в архиве — только просмотр и возврат
   // инструменты стадии — второстепенные; главная кнопка одна: «Перевести на стадию …» (или «Оформить отказ» при
   // стоп-факторе), а после выдачи, где перехода «дальше» нет, — карточка клиента в мониторинге
@@ -382,6 +384,8 @@ function dealPage(user, m) {
   }
   if (d.client_code) actions.push(`<a class="btn${PIPE.includes(d.stage) ? "" : " primary"}" href="/monitoring?deal=${d.id}#card=${encodeURIComponent(d.client_code)}">Карточка клиента в мониторинге</a>`);
   if (d.stage === "monitoring" && !d.client_code) actions.push(`<a class="btn" href="/monitoring">Мониторинг портфеля</a>`);
+  const sign=m.sale?`<p>Подписан договор №${esc(m.sale.number)} от ${esc(m.sale.signed)}${m.saleVisible?` · <a href="/contracts/${m.sale.id}">Открыть договор</a>`:""}</p>`:
+      ed && d.stage==="contract" && !d.outcome? d.client_id && (m.clientRec?.inn||m.clientRec?.client_code)?`<a class="btn primary" href="/clients/${d.client_id}/contracts?deal=${d.id}">Подтвердить подписание</a>`:d.client_id?`<a href="/clients/${d.client_id}">Указать ИНН клиента для подписания</a>`:"Укажите клиента в данных сделки.":"";
   const st = STAGES[i];
   return layout({
     title: d.title,
@@ -397,13 +401,12 @@ ${d.outcome ? `<p class="refused-note" role="status"><b>Отказ</b> · ${esc(
 ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted small">Примечание:</span> ${esc(d.comment)}</p>` : ""}
 <div class="deal-grid">
 <div class="deal-main">
-  ${require("./views-review").panel(m.work,d)}
-  ${dealParameters(d)}
+  ${require("./views-review").panel(m.work,d,sign)}
+  ${dealParameters(d,managed)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
     ${d.cls ? `<p>Класс кредитоспособности: ${clsBadge(d.cls)}${d.note ? ` <span class="muted small">${esc(d.note)}</span>` : ""}</p>` : d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}
-    ${m.sale?`<p>Подписан договор №${esc(m.sale.number)} от ${esc(m.sale.signed)}${m.saleVisible?` · <a href="/contracts/${m.sale.id}">Открыть договор</a>`:""}</p>`:
-      ed && d.stage==="contract" && !d.outcome? d.client_id && (m.clientRec?.inn||m.clientRec?.client_code)?`<a class="btn primary" href="/clients/${d.client_id}/contracts?deal=${d.id}">Подтвердить подписание</a>`:d.client_id?`<a href="/clients/${d.client_id}">Указать ИНН клиента для подписания</a>`:"Укажите клиента в данных сделки.":""}
+    ${m.work?.events[0]?.kind==="approved"?"":sign}
     ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
     ${ed && d.outcome ? `<form class="move" method="post" action="/deals/${d.id}/reopen"><button type="submit" data-confirm="${esc(`Вернуть сделку «${d.title}» в работу? Она снова появится на стадии «${st.title}» и в счётчиках.`)}">Вернуть в работу</button></form>` : ""}
     ${stop && ed ? refuseForm(d, stop, m.refuse) : ""}
@@ -412,7 +415,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     </form>` : ""}
     ${ed && !m.sale ? `<details class="more"${m.refuse?.error ? " open" : ""}><summary>Ещё действия</summary>
     ${d.outcome || waiting ? "" : `<form class="move" method="post" action="/deals/${d.id}/stage">
-      <label>Другая стадия <select name="stage_any" required><option value="">— другая стадия —</option>${STAGES.filter((s) => s.id !== d.stage).map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join("")}</select></label>
+      <label>Другая стадия <select name="stage_any" required><option value="">— другая стадия —</option>${STAGES.filter((s) => s.id !== d.stage&&!approval.transitions(user,d,s.id)).map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join("")}</select></label>
       <button type="submit" name="stage" value="__any" data-confirm="${esc(`Перевести сделку «${d.title}» со стадии «${st.title}» на «{select}»? Это шаг вне обычного порядка стадий; он попадёт в историю и в счётчики главной.`)}">Сменить</button>
     </form>`}
     ${!stop && !d.outcome && PIPE.includes(d.stage) ? refuseForm(d, stop, m.refuse) : ""}
@@ -425,7 +428,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
 </div>
 <div class="deal-side">
   <div id="responsible">${ownerLine(d, m)}</div>
-  ${ed ? editForm(d, m.form) : ""}
+  ${ed ? editForm(d, m.form, managed) : ""}
   ${m.files ? docsBlock(d, m, ed) : ""}
   ${d.client_code ? "" : clientBlock(d, m)}
 </div>
