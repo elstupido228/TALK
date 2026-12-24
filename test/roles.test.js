@@ -928,12 +928,23 @@ test("Замещение · область руководителя, отзыв,
   await view(9);
   assert.match((await req("/tasks")).text,/Сверить акт/);
   assert.match((await req("/clients?owner=mine")).text,/clients\/5#manager/);
+  const contact={title:"Закупка техники",url:"https://example.test/transfer",due:require("../app/tasks").today()};
+  assert.equal((await req("/clients/5/investments",contact)).code,303);
   db.prepare("UPDATE tasks SET done_at=1 WHERE text='Сверить акт'").run();
   await view(7);
   assert.equal((await req("/handover",await packet("back-1",from))).code,303);
   assert.equal(one("SELECT owner_id FROM deals WHERE id=5").owner_id,from);
   assert.equal(one("SELECT assignee_id FROM tasks WHERE text='Сверить акт'").assignee_id,to);
   assert.equal(one("SELECT manager FROM client_owners ORDER BY id DESC").manager,from);
+  assert.match((await req("/process")).text,/href="\/handover"/);
+  await view(1);
+  assert.match((await req("/tasks")).text,/Закупка техники/);
+  await view(9);
+  assert.doesNotMatch((await req("/tasks")).text,/Закупка техники/);
+  await view(7);
+  const move=await packet(key,to);
+  assert.equal((await req("/handover",{...move,mode:"move"})).code,303);
+  assert.doesNotMatch((await req("/handover")).text,/Проверить возврат/);
 });
 
 test("Инвестиционная новость · задача, повторная продажа и неизменные договоры",async t=>{

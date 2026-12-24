@@ -34,9 +34,9 @@ function handover(db,org,deals,contracts,work){
     const choices=staff.filter(p=>p.ok&&p.role===from?.role&&p.id!==from.id&&(!back||p.id===back.source));
     const items=[];
     const prior=back&&JSON.parse(back.items);
-    const add=(type,id,label,stamp=0)=>{
+    const add=(type,id,label,stamp=0,attached=false)=>{
       const k=type+":"+id;
-      if(back&&(!prior.includes(k)||log.some(a=>a.id>back.id&&JSON.parse(a.items).includes(k))))return;
+      if(back&&!attached&&(!prior.includes(k)||log.some(a=>a.id>back.id&&JSON.parse(a.items).includes(k))))return;
       items.push({type,id,label,k,stamp});
       return true;
     };
@@ -55,7 +55,7 @@ function handover(db,org,deals,contracts,work){
         if(!add("deal",d.id,"Заявка · "+d.title,last?.id))continue;
         clients.add(d.client_id);
         for(const t of all("SELECT * FROM tasks WHERE done_at IS NULL AND deal_id=? AND assignee_id=?",d.id,id))
-          add("task",t.id,"Задача · "+t.text);
+          add("task",t.id,"Задача · "+t.text,0,true);
       }
       for(const c of contracts.all(u)){
         const events=work.history("contract",c.id);
@@ -68,7 +68,7 @@ function handover(db,org,deals,contracts,work){
       }
       for(const j of all(`SELECT * FROM work_events w WHERE kind='task' AND owner=?
         AND NOT EXISTS(SELECT 1 FROM work_events r WHERE r.prior=w.id)`,id)){
-        if(accounts.has(j.contract_id)||clients.has(j.client_id))add("job",j.id,"Поручение · "+j.note);
+        if(accounts.has(j.contract_id)||clients.has(j.client_id))add("job",j.id,"Поручение · "+j.note,0,true);
       }
     }
     const version=createHash("sha256").update(JSON.stringify([key,items,choices,log[0]?.id])).digest("hex");
@@ -104,11 +104,11 @@ function page(user,key,{staff,visible,temp,from,back,choices,items,version}){
   const name=id=>esc(staff.find(p=>p.id===id)?.name||"Сотрудник");
   const person=p=>esc(p.name+" · "+p.department);
   return layout({title:"Передача дел",user,body:`<div class="handover ct-page"><h1>Передача дел</h1>
-    ${temp.length?`<section class="panel"><h2>Временное замещение</h2>${temp.map(t=>`<p>${name(t.recipient)} замещает ${name(t.source)} <a class="ct-back" href="/handover?key=back-${t.id}">Проверить возврат</a></p>`).join("")}</section>`:""}
+    ${temp.length?`<section class="panel"><h2>Временное замещение</h2>${temp.map(t=>`<p>${name(t.source)} → ${name(t.recipient)} · ${roles[t.role][0]} <a class="ct-back" href="/handover?key=back-${t.id}">Проверить возврат</a></p>`).join("")}</section>`:""}
     ${from?`<section class="panel"><a class="ct-back" href="/handover">Все сотрудники</a>
       <h2>${back?"Возврат дел":person(from)} · ${items.length}</h2>
-      <p>${back?"Только оставшиеся дела из исходной передачи.":"Передаются текущие дела и связанные открытые поручения. История продаж и полномочия сохранятся."}</p>
-      ${items.length?`<details><summary>Состав передачи</summary>${items.map(i=>`<p>${esc(i.label)}</p>`).join("")}</details>`:""}
+      <p>${back?"Оставшиеся дела и открытые поручения по ним, включая новые.":"Передаются текущие дела и связанные открытые поручения. История продаж и полномочия сохранятся."}</p>
+      ${items.length?`<details ${items.length<=5?"open":""}><summary>Состав передачи</summary>${items.map(i=>`<p>${esc(i.label)}</p>`).join("")}</details>`:""}
       ${items.length&&!choices.length?"<p>Нет доступного получателя с нужными правами. Проверьте назначения у администратора.</p>":items.length||back?`<form class="ct-form" method="post" action="/handover">
       <input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="version" value="${version}">
       ${items.length?choices.length===1?`<input type="hidden" name="to" value="${choices[0].id}"><b>Получатель · ${person(choices[0])}</b>`:`<label>Получатель<select name="to" required><option value="">Выберите сотрудника</option>${choices.map(p=>`<option value="${p.id}">${person(p)}</option>`).join("")}</select></label>`:""}
