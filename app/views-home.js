@@ -99,6 +99,6 @@ function workspace(user,m){
       default:return queue;
     }
   };
-  return `<div class="role-home" data-workspace="${esc(m.role)}">${body()}</div>`;
+  return `<div class="role-home" data-workspace="${esc(m.role)}">${body()}${user.permits("transfer")?row("/handover","Передача дел","Замещение и возврат"):""}</div>`;
 }
 module.exports={workspace};

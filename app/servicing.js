@@ -123,8 +123,9 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     }
     if(canTask&&type!=="deal")actions.push("task");
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
-    const recipient=status==="accepted"&&!l.overdue?get("SELECT name FROM users WHERE id=?",route.previous_owner)?.name:null;
-    return {events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
+    const monitors=actions.includes("return")?people("monitor").filter(a=>a.id!==row.owner_id):[];
+    const recipient=monitors.find(a=>a.id===route?.previous_owner)?.name;
+    return {monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -174,8 +175,9 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       }
       if(kind==="accept"){owner=s.route.owner;prior=s.route.id;}
       if(kind==="return"){
-        const referral=s.events.find(e=>e.kind==="refer");
-        owner=referral.previous_owner;prior=s.route.id;
+        owner=s.recipient?s.route.previous_owner:Number(f.owner);
+        check(s.monitors.some(a=>a.id===owner),"Выберите действующего специалиста мониторинга.",409);
+        prior=s.route.id;
       }
       if(["assign","accept","return"].includes(kind)){
         db.prepare("UPDATE work_events SET owner=? WHERE contract_id=? AND kind='task' AND owner=? AND NOT EXISTS(SELECT 1 FROM work_events result WHERE result.prior=work_events.id)").run(owner,row.id,row.owner_id);

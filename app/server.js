@@ -111,6 +111,7 @@ function createApp(db, opts = {}) {
   const commercial=require("./commercial"),profiles=commercial.store(db);
   const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
+  const handover=require("./handover").handover(db,org,deals,contracts,work);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
@@ -424,6 +425,17 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    if(p==="/handover"){
+      if(!user)return H.redirect(res,"/login");
+      if(!handover.allowed(user))return forbidden();
+      if(req.method==="POST"){
+        const f=await H.readForm(req);
+        try{return done(res,p,handover.apply(org.context(auth.userByToken(token),token),f));}
+        catch(e){if(!e.status)throw e;return H.send(res,e.status,V.errorPage(user,e.status,e.message));}
+      }
+      const key=url.searchParams.get("key")||"";
+      return H.send(res,200,require("./handover").page(user,key,handover.model(user,key)));
+    }
     if(p==="/roles"){
       if(!user)return H.redirect(res,"/login");
       if(req.method==="POST"){

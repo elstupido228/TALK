@@ -697,3 +697,10 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 
 .client-owner .owner-load {display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px}
 .client-owner .owner-load span {white-space:nowrap}
+
+.handover .case-row { display:grid; gap:4px; padding:12px 0; border-top:1px solid var(--line); text-decoration:none }
+.handover .case-row span { color:var(--muted); font-size:14px }
+.handover summary, .investment summary { padding:12px 0; cursor:pointer; min-height:44px; box-sizing:border-box; color:var(--accent); font-weight:600 }
+.handover .ct-form, .investment .ct-form { display:grid; gap:14px; margin-top:16px }
+.handover, .investment { overflow-wrap:anywhere; min-width:0 }
+:is(.handover,.investment) :is(button,input,select,a,summary):focus-visible { outline:3px solid var(--accent); outline-offset:2px }

@@ -165,7 +165,7 @@ function rolesPage(u,org,url,queue,{error="",form={}}={}) {
     return editor();
   };
   return layout({title:"Роли и права",active:"roles",user:u,body:`<div class="ra">
-    <div class="ra-line"><h1>Роли и права</h1>
+    <div class="ra-line"><h1>Роли и права</h1>${u.permits("transfer")&&(u.full||u.limited)?'<a class="btn" href="/handover">Передача дел</a>':""}
     ${showQueue?`<button data-role-open="ra-queue">${queueTitle}</button>`:""}
     ${showDemo?`<button data-role-open="ra-demo">${eye} Проверить роль</button>`:""}</div>
     ${nav}${error?`<p class="ra-error" role="alert" tabindex="-1">${esc(error)}</p>`:""}

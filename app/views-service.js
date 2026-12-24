@@ -8,8 +8,9 @@ function panel(s){
   function form(k){
     const choose=k==="task"&&s.taskPeople.length;
     const label=choose?"Поставить задачу":actions[k];
-    const send=["assign","refer"].includes(k);
-    if(send&&!s.people.length)return "<p>Нет доступного исполнителя для передачи.</p>";
+    const send=["assign","refer"].includes(k)||k==="return"&&!s.recipient;
+    const people=k==="return"?s.monitors:s.people;
+    if(send&&!people.length)return "<p>Нет доступного исполнителя для передачи.</p>";
     const start=k==="assign"&&s.start;
     const direct=start||k==="accept"||k==="return";
     const close=s.jobs.length&&["promise","contact","complete"].includes(k);
@@ -18,7 +19,7 @@ function panel(s){
       <input type="hidden" name="token" value="${randomUUID()}"><input type="hidden" name="version" value="${s.version}">
       <input type="hidden" name="kind" value="${k}"><input type="hidden" name="last" value="${s.events[0]?.id||0}">
       ${choose?`<label>Исполнитель<select name="owner"><option value="${s.employee}">Я</option>${s.taskPeople.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
-      ${start&&s.people.length===1?`<p>Специалист мониторинга · <b>${esc(s.people[0].name)}</b></p><input type="hidden" name="owner" value="${s.people[0].id}">`:send?`<label>Получатель<select name="owner" required>${start?'<option value="">Выберите специалиста</option>':""}${s.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
+      ${start&&s.people.length===1?`<p>Специалист мониторинга · <b>${esc(s.people[0].name)}</b></p><input type="hidden" name="owner" value="${s.people[0].id}">`:send?`<label>Получатель<select name="owner" required>${start?'<option value="">Выберите специалиста</option>':""}${people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
       ${close?`<label>Завершить задачу<select name="prior" required>${k==="complete"?"":'<option value="0">Без закрытия задачи</option>'}${s.jobs.map(j=>`<option value="${j.id}">${esc(j.note)}</option>`).join("")}</select></label>`:""}
       ${k==="promise"?`<label>Сумма обещания, ₽<input name="amount" value="${(s.available/100).toFixed(2)}" inputmode="decimal" required>
         <span class="muted">Без обещаний осталось ${money(s.available)}</span></label>`:""}
@@ -31,7 +32,7 @@ function panel(s){
     ${s.overdue?`<p><b>Долг ${money(s.overdue)}</b> · ${s.dpd} дн. просрочки</p>`:""}
     ${s.events[0]?.kind==="cancelReferral"?`<p>Направление в СПА снято. ${esc(s.events[0].note)}.</p>`:""}
     ${s.assigned&&s.status==="normal"&&s.next&&!s.overdue?`<p>Ближайший платёж · ${date(s.next.due)} · <b>${money(s.next.remaining)}</b></p>`:""}
-    ${s.actions.includes("return")?`<p>Просрочка погашена. Договор снова будет сопровождать <b>${esc(s.recipient||"прежний ответственный")}</b>.</p>`:""}
+    ${s.actions.includes("return")&&!s.recipient?"<p>Прежний специалист недоступен. Для возврата нужен действующий специалист мониторинга.</p>":s.actions.includes("return")?`<p>Просрочка погашена. Договор снова будет сопровождать <b>${esc(s.recipient||"прежний ответственный")}</b>.</p>`:""}
     ${s.status==="pending"?`<p>Основание направления · ${esc(s.route.note)}</p>`:""}
     ${s.open.map(p=>`<p><b>${p.due<today()?"Срок обещания истёк":"Обещание до"} ${date(p.due)}</b><br>Осталось ${money(p.left)} из ${money(p.amount)}</p>`).join("")}
     ${s.open.length>1?"<p class='muted'>Оплаты засчитываются по порядку записи обещаний.</p>":""}
