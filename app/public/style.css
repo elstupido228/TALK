@@ -704,3 +704,11 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 .handover .ct-form, .investment .ct-form { display:grid; gap:14px; margin-top:16px }
 .handover, .investment { overflow-wrap:anywhere; min-width:0 }
 :is(.handover,.investment) :is(button,input,select,a,summary):focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+
+.investment article { border-top:1px solid var(--line); margin-top:12px; padding-top:12px }
+.investment article .actions { margin-top:8px; align-items:center; flex-wrap:wrap }
+.investment article a { max-width:100%; min-height:44px; overflow-wrap:anywhere; white-space:normal }
+.investment input::placeholder { color:var(--muted); opacity:1 }
+
+.investment article h3 { font-size:16px; color:var(--text); margin-top:4px }
+.investment article, #sale { scroll-margin-top:80px }

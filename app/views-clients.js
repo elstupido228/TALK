@@ -8,14 +8,15 @@ const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
 const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
 const stageTitle = (d) => (d.archived_at ? "Архив" : d.signed ? "Подписан" : d.stage==="contract" && !d.outcome ? (d.preparing?"Подготовка договора":"Проверить подпись") : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
 const SOURCE = { manual: "наименование введено вручную", dadata: "наименование из DaData", placeholder: "наименование временное — DaData ещё не ответила" };
-function clientLaunch(c,form={}) {
+function clientLaunch(c,form={},event) {
   const {values:v={},errors={},dups=[]}=form;
   const error=k=>errors[k]?`<span class="ferr" id="nd-${k}-error">${esc(errors[k])}</span>`:"";
   const invalid=k=>errors[k]?`aria-invalid="true" aria-describedby="nd-${k}-error"`:"";
   const token=/^[\w-]{16,40}$/.test(v.once||"")?v.once:require("node:crypto").randomUUID();
-  return `<details class="client-launch" ${form.values?"open":""}>
+  return `<details id="sale" class="client-launch" ${event||form.values?"open":""}>
     <summary class="btn primary">Создать сделку для клиента</summary>
-    <form class="launch" action="/clients/${c.id}/deals" method="post" data-draft>
+    <form class="launch" action="/clients/${c.id}/deals" method="post" data-draft data-snapshot="${event?.id||0}">
+      ${event?`<input type="hidden" name="news" value="${event.id}"><b class="wide">По событию · ${esc(event.title)}</b>`:""}
       <input type="hidden" name="once" value="${token}">
       <div class="wide"><b>${esc(c.name)}</b>${c.inn?" · ИНН "+esc(c.inn):""}</div>
       <label class="f">Предмет лизинга<select name="asset" ${invalid("asset")}><option value="">Не выбран</option>
@@ -75,7 +76,7 @@ function clientPage(user, m) {
     <h2>Клиент</h2>
     <dl class="kv"><dt>Контактное лицо</dt><dd>${esc(c.contact_name || "—")}</dd><dt>Телефон</dt><dd>${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "—"}</dd><dt>Email</dt><dd>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</dd>${c.note ? `<dt>Примечание</dt><dd>${esc(c.note)}</dd>` : ""}</dl>
     ${partyInfo(c, m.party)}
-    <div class="actions client-actions">${(m.canLaunch??m.canEdit) ? clientLaunch(c,m.launch) : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</div>
+    <div class="actions client-actions">${(m.canLaunch??m.canEdit) ? clientLaunch(c,m.launch,m.events?.find(e=>!e.deal&&e.id===Number(m.launch?.values?.news||m.news))) : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</div>
   ${m.canEdit ? `<details class="edit client-edit"${m.form ? " open" : ""}><summary><h3>Изменить контакты и примечание</h3></summary>
 <form method="post" action="/clients/${c.id}/edit" class="eform" data-draft>
   ${field("name", "Наименование")}
@@ -88,6 +89,7 @@ function clientPage(user, m) {
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
 </form></details>` : ""}
   </section>
+  ${require("./investments").panel(c,m)}
   ${require("./client-owners").panel(c,m.ownership)}
   ${c.inn?require("./commercial").panel({...m,canEdit:m.canLaunch??m.canEdit}):""}
   <section class="panel wide ct-sales">

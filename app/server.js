@@ -111,12 +111,13 @@ function createApp(db, opts = {}) {
   const commercial=require("./commercial"),profiles=commercial.store(db);
   const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
+  const investments=require("./investments").store(db);
   const handover=require("./handover").handover(db,org,deals,contracts,work);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
-    ownership:ownership.model(u,c),canLaunch:canLaunch(u,c),work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
+    events:investments.list(c),ownership:ownership.model(u,c),canLaunch:canLaunch(u,c),work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
     register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
       (!u.limited || deals.byClient(c.id).some(d=>u.permits("edit",d)))
   });
@@ -283,7 +284,8 @@ function createApp(db, opts = {}) {
     let client = selected || (existing&&ownership.mine(user,existing)?existing:null) || clients.ensure({ inn: v.inn, name: v.client.name || fromSource || (v.inn ? `ИНН ${v.inn}` : null), source: v.client.name ? "manual" : fromSource ? "dadata" : "placeholder", contact_name: v.client.contact_name, phone: v.client.phone });
     if (client && fromSource && accessibleClient(user,client,true)) client = clients.nameFromSource(client.id, fromSource);
     const title = client ? client.name : `Без клиента${v.asset ? ` · ${v.asset}` : ""}`;
-    return deals.create({ ...v, title, client_id: client?.id ?? null, cls: sum.cls, note: sum.note, userId: user.id });
+    const create=()=>deals.create({ ...v, title, client_id: client?.id ?? null, cls: sum.cls, note: sum.note, userId: user.id });
+    return selected&&f.news?investments.launch(selected,f.news,create):create();
   }
 
   // Повторная проверка клиента сделки (после смены ИНН или когда источник был недоступен)
@@ -583,7 +585,7 @@ function createApp(db, opts = {}) {
       const selected=fromClient && clients.get(+fromClient[1]);
       if(fromClient){
         if(!canLaunch(user,selected))return forbidden();
-        f={once:f.once,asset:f.asset,amount:f.amount,dup_ok:f.dup_ok,inn:selected.inn,client_name:selected.name};
+        f={news:f.news,once:f.once,asset:f.asset,amount:f.amount,dup_ok:f.dup_ok,inn:selected.inn,client_name:selected.name};
       }
       try {
         const scope=selected?"-client-"+selected.id:"";
@@ -809,6 +811,20 @@ function createApp(db, opts = {}) {
       }
     }
 
+    const newsPath=p.match(/^\/clients\/(\d+)\/investments$/);
+    if(newsPath&&req.method==="POST"){
+      const f=await H.readForm(req),c=clients.get(+newsPath[1]);
+      if(!user||!canLaunch(user,c))return forbidden();
+      try{
+        const result=investments.save(user,c,f);
+        return done(res,"/clients/"+c.id+"#news-"+result.id,result.duplicate?"Публикация уже есть. Новая задача не создавалась.":f.due?"Событие и задача сохранены":"Событие сохранено");
+      }catch(e){
+        if(!e.status)throw e;
+        return H.send(res,e.status,VC.clientPage(user,{client:c,...contractModel(user,c),deals:clientDeals(user,c),
+          canEdit:accessibleClient(user,c,true),investmentError:e.message,investmentForm:f,review:profiles.latest(c),
+          party:c.inn?(await checkClient(user,c.inn)).party:null}));
+      }
+    }
     const ownerPath=p.match(/^\/clients\/(\d+)\/manager$/);
     if(ownerPath&&req.method==="POST"){
       if(!user||!can(user,"pages.view"))return forbidden();
@@ -851,7 +867,7 @@ function createApp(db, opts = {}) {
       if (!client) return H.send(res, 404, V.errorPage(user, 404, "Клиент не найден."));
       // сведения об организации (DaData, из кэша коннектора) — на карточке клиента всегда, не только в проверке по ИНН
       const info = async () => ({review:profiles.latest(client),...(client.inn?await checkClient(user,client.inn):{})});
-      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
+      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), news:url.searchParams.get("news"), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
       if (cp[2] && req.method === "GET") return H.redirect(res, `/clients/${client.id}`);
       if (cp[2] && req.method === "POST") {
         if (!can(user, "deals.edit")) return H.send(res, 403, V.errorPage(user, 403, "Недостаточно прав."));
@@ -863,7 +879,7 @@ function createApp(db, opts = {}) {
           return done(res, `/clients/${client.id}`, changed.length ? `Сохранено: ${changed.map((k) => L[k]).join(", ")}` : "Изменений нет — данные клиента те же.");
         } catch (e) {
           if (!e.status) throw e;
-          return H.send(res, 400, VC.clientPage(user, { client, ...contractModel(user,client), ...await info(), deals: clientDeals(user,client), canEdit: true, form: { values: f, errors: e.errors } }));
+          return H.send(res, 400, VC.clientPage(user, { client, ...contractModel(user,client), news:url.searchParams.get("news"), ...await info(), deals: clientDeals(user,client), canEdit: true, form: { values: f, errors: e.errors } }));
         }
       }
     }

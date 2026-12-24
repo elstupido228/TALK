@@ -935,3 +935,31 @@ test("Замещение · область руководителя, отзыв,
   assert.equal(one("SELECT assignee_id FROM tasks WHERE text='Сверить акт'").assignee_id,to);
   assert.equal(one("SELECT manager FROM client_owners ORDER BY id DESC").manager,from);
 });
+
+test("Инвестиционная новость · задача, повторная продажа и неизменные договоры",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const path="/clients/5",save=f=>req(path+"/investments",f);
+  const contracts=db.prepare("SELECT * FROM contracts").all();
+  const data={title:"Расширение парка",url:"https://example.test/news?id=1",due:require("../app/tasks").today()};
+  await view(9);
+  assert.equal((await save(data)).code,403);
+  await view(1);
+  assert.equal((await save({...data,url:"javascript:alert(1)"})).code,400);
+  assert.equal((await save({...data,due:"2026-02-31"})).code,400);
+  assert.equal((await save(data)).code,303);
+  assert.equal((await save({...data,url:data.url+"&utm_source=talk#test"})).code,303);
+  assert.equal(one("SELECT count(*) n FROM investments").n,1);
+  assert.equal(one("SELECT count(*) n FROM work_events WHERE client_id=5 AND kind='task'").n,1);
+  assert.match((await req("/tasks")).text,/Расширение парка/);
+  assert.match((await req(path+"?news=1")).text,/По событию · Расширение парка/);
+  const sale=dup_ok=>req(path+"/deals",{news:"1",asset:"Станок",dup_ok});
+  assert.equal((await sale("0")).code,409);
+  assert.equal((await sale("1")).code,303);
+  assert.equal((await sale("1")).code,409);
+  const deal=one("SELECT deal FROM investments").deal;
+  assert.ok(deal);
+  assert.match((await req(path)).text,new RegExp("Сделка №"+deal));
+  assert.deepEqual(db.prepare("SELECT * FROM contracts").all(),contracts);
+});
