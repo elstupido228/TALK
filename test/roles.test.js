@@ -18,7 +18,7 @@ async function setup(t,demo,filesDir){
   const one=(...a)=>query(...a)[0];
   const org=organization(db,demo);
   const login=async(role="curator")=>{
-    const r=await fetch(base+"/login",{method:"POST",redirect:"manual",headers:{origin:base},body:new URLSearchParams({email:role+"@example.test",password})});
+    const r=await fetch(base+"/login",{method:"POST",redirect:"manual",headers:{origin:base},body:new URLSearchParams({email:role.includes("@")?role:role+"@example.test",password})});
     assert.equal(r.status,303);
     const cookie=r.headers.get("set-cookie").split(";")[0];
     return async(path,body)=>{
@@ -973,4 +973,29 @@ test("Инвестиционная новость · задача, повтор�
   assert.ok(deal);
   assert.match((await req(path)).text,new RegExp("Сделка №"+deal));
   assert.deepEqual(db.prepare("SELECT * FROM contracts").all(),contracts);
+});
+
+test("Гостевой вход закреплён за одной ролью и не переходит в полный доступ",async t=>{
+  const {db,login,one}=await setup(t,true);
+  db.prepare("UPDATE users SET email=? WHERE email=?").run("test@trial.talk.test","curator@example.test");
+  const actor=one("select id from users where email='test@trial.talk.test'").id;
+  const org=organization(db,true);
+  const u={id:actor,email:"test@trial.talk.test"};
+  assert.equal(org.context(u,"token"),null);
+  db.prepare("INSERT INTO trial_accounts VALUES(?,1)").run(actor);
+  const ctx=org.context(u,"token");
+  assert.ok(ctx.hasRole("manager")&&!ctx.demo&&!ctx.full&&ctx.limited);
+  assert.throws(()=>org.switchView(ctx,"token",7));
+  assert.equal(organization(db,false).context(u,"token"),null);
+  const req=await login("team");
+  assert.match((await req("/")).text,/Полный доступ/);
+  const trial=await login("test@trial.talk.test");
+  assert.doesNotMatch((await trial("/")).text,/Вернуть полный доступ/);
+  assert.equal((await trial("/roles",{op:"view",assignment:""})).code,403);
+  assert.equal((await trial("/roles",{op:"view",assignment:8})).code,403);
+  assert.equal((await trial("/deals/1")).code,404);
+  db.prepare("UPDATE trial_accounts SET assignment=8 WHERE actor=?").run(actor);
+  assert.equal((await trial("/")).code,303);
+  db.prepare("DELETE FROM trial_accounts WHERE actor=?").run(actor);
+  assert.equal(org.context(u,"token"),null);
 });

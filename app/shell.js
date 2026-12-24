@@ -76,7 +76,7 @@ function open(user, active) {
     <form class="sh-user" method="post" action="/logout"><b title="${esc(user.email)}">${esc(user.name || user.email)}</b>${esc(user.viewLabel || (user.full ? "Полный доступ · стенд" : ROLE_TITLES[user.role]))}<br><button type="submit">Выйти</button></form>
   </div>
 </aside>
-<div class="sh-main">${user.viewLabel?`<form class="inline-form" action="/roles" method="post"><input type="hidden" name="op" value="view"><b>${esc(user.viewLabel)} · ${esc(user.name)}</b> <button>Вернуть полный доступ</button></form>`:""}`;
+<div class="sh-main">${user.viewLabel?`<form class="inline-form" action="/roles" method="post"><input type="hidden" name="op" value="view"><b>${esc(user.viewLabel)} · ${esc(user.name)}</b>${user.demo?" <button>Вернуть полный доступ</button>":""}</form>`:""}`;
 }
 const close = () => `</div></div>`;
 

@@ -25,6 +25,9 @@ function organization(db, demo=false) {
     CREATE TABLE IF NOT EXISTS assignments(id INTEGER PRIMARY KEY, employee INTEGER NOT NULL REFERENCES staff, role TEXT NOT NULL, unit INTEGER NOT NULL REFERENCES org_units,
       position TEXT NOT NULL, scope TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, manager INTEGER REFERENCES staff);
     CREATE TABLE IF NOT EXISTS grants(subject TEXT, action TEXT, allowed INTEGER NOT NULL, PRIMARY KEY(subject,action));
+    CREATE TABLE IF NOT EXISTS trial_accounts(
+      actor INTEGER PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+      assignment INTEGER NOT NULL REFERENCES assignments);
     CREATE TABLE IF NOT EXISTS role_views(token TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE, assignment INTEGER NOT NULL REFERENCES assignments);
     CREATE TABLE IF NOT EXISTS org_log(id INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, actor INTEGER, employee INTEGER, role TEXT, action TEXT, detail TEXT);
     CREATE TABLE IF NOT EXISTS deal_units(deal INTEGER PRIMARY KEY REFERENCES deals ON DELETE CASCADE, unit INTEGER REFERENCES org_units);
@@ -128,14 +131,20 @@ function organization(db, demo=false) {
   }
   function context(actor,token) {
     if(!actor)return null;
-    const view=demo && token && get("SELECT a.* FROM role_views v JOIN assignments a ON a.id=v.assignment WHERE v.token=?",hash(token));
+    // Отдельные входы участников теста закреплены за одним демосотрудником.
+    const trial=!!token && actor.email?.toLowerCase().endsWith("@trial.talk.test");
+    const fixed=trial && demo && get(`SELECT a.* FROM trial_accounts t JOIN assignments a ON a.id=t.assignment
+      JOIN staff s ON s.id=a.employee JOIN users m ON m.id=s.id
+      WHERE t.actor=? AND s.synthetic=1 AND m.disabled=0 AND a.role!='admin' AND ? BETWEEN a.start AND a.end`,actor.id,day());
+    if(trial&&!fixed)return null;
+    const view=fixed || demo && token && get("SELECT a.* FROM role_views v JOIN assignments a ON a.id=v.assignment WHERE v.token=?",hash(token));
     const id=view ? view.employee : actor.id;
     const staff=get("SELECT * FROM staff WHERE id=?",id);
     const full=!!(demo && token && !view);
     const limited=!!staff && !full;
     const rows=active(), assignments=rows.filter(a=>a.employee===id && (!view||a.id===view.id));
     const profile=view ? get("SELECT id,name,email,role FROM users WHERE id=?",id) : actor;
-    const u={...profile,actorId:actor.id,full,limited,demo:demo && !!token,viewRole:view?.role,viewLabel:view && roles[view.role][0]};
+    const u={...profile,actorId:actor.id,full,limited,demo:demo && !!token && !trial,viewRole:view?.role,viewLabel:view && roles[view.role][0]};
     const flags=new Map(all("SELECT * FROM grants").map(g=>[g.subject+"/"+g.action,g.allowed]));
     const units=new Map(all("SELECT * FROM org_units").map(x=>[x.id,x]));
     const people=new Map(all("SELECT u.id,u.disabled,s.unit FROM users u LEFT JOIN staff s ON s.id=u.id").map(x=>[x.id,x]));

@@ -418,6 +418,10 @@ function createApp(db, opts = {}) {
       if (req.method === "POST") {
         const f = await H.readForm(req);
         const r = auth.login(f.email, f.password, { ip: H.clientIp(req), ua: req.headers["user-agent"] });
+        if(r.ok&&!org.context(auth.userByToken(r.token),r.token)){
+          auth.logout(r.token);
+          return H.send(res,403,V.loginPage({error:"Доступ к тестовой роли закрыт. Обратитесь к организатору."}));
+        }
         if (r.ok) return H.redirect(res, safeNext(f.next), { "set-cookie": sessionCookie(req, r.token, SESSION_TTL_MS / 1000) });
         if (r.reason === "locked") {
           const min = Math.ceil(r.retryAfter / 60);
