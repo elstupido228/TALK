@@ -67,10 +67,10 @@ function workspace(user,m){
     const rateLine=rate?`<p class="muted">Ставка ЦБ · ${rate.rate.toLocaleString("ru-RU")}% с ${fdate(rate.since)}${rate.sandbox_note?" · условное значение":""}</p>`:"";
     switch(m.role){
       case "manager":
-        return queue+tiles(sales,signed,debt,late)+section("Текущие заявки",
+        return queue+(m.clientCount?section("Мои клиенты",row("/clients?owner=mine","Закреплено за мной",m.clientCount)):"")+tiles(sales,signed,debt,late)+section("Текущие заявки",
           pipe.slice(0,5).map(d=>row("/deals/"+d.id,d.title,stages.find(s=>s.id===d.stage)?.title||d.stage)).join("")||"<p>Новых заявок пока нет.</p>")+rateLine;
       case "head":
-        return workload(user,m,active)+queue+tiles(sales,signed,debt);
+        return (m.clientCount?section("Распределение клиентов",row("/clients?owner=free","Без менеджера",m.clientCount)):"")+workload(user,m,active)+queue+tiles(sales,signed,debt);
       case "sales":
         return tiles(sales,signed,tile("/deals/list?set=stuck&amp;sort=days","Дольше "+STUCK_DAYS+" дней",stuck.length,"на одной стадии"))+
           section("Продажи по стадиям",PIPE.map(id=>{

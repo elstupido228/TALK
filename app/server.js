@@ -109,12 +109,13 @@ function createApp(db, opts = {}) {
   const ledger=paymentsStore(db,ews.model);
   const approval=require("./approval");
   const commercial=require("./commercial"),profiles=commercial.store(db);
+  const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
-    work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
+    ownership:ownership.model(u,c),canLaunch:canLaunch(u,c),work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
     register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
       (!u.limited || deals.byClient(c.id).some(d=>u.permits("edit",d)))
   });
@@ -130,7 +131,12 @@ function createApp(db, opts = {}) {
     if(!u.limited)return !write || u.permits("edit");
     const linked=deals.byClient(c.id);
     return write ? linked.length>0 && linked.every(d=>u.permits("edit",d)) :
-      linked.some(u.visible) || contracts.list(u,c.id).length>0;
+      linked.some(u.visible) || contracts.list(u,c.id).length>0 || ownership.sees(u,c);
+  };
+  const canLaunch=(u,c)=>{
+    if(!c||!u.permits("edit"))return false;
+    if(u.limited&&ownership.current(c.id))return ownership.mine(u,c);
+    return accessibleClient(u,c,true);
   };
   const clientsFor=(u,q)=>clients.list(q).filter(c=>accessibleClient(u,c));
   const openTasks=u=>tasks.open().filter(t=>u.taskVisible(t,deals.get(t.deal_id)));
@@ -167,7 +173,8 @@ function createApp(db, opts = {}) {
     const team=user.full||["head","sales","director","admin"].some(user.hasRole);
     const late=user.inbox.filter(t=>t.due&&t.due<taskToday());
     const queue=user.inbox.filter(t=>team||t.assignee_id===user.id);
-    return {...common,comparison,portfolio,queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: role?null:portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), team,lateTasks:late.length,myLate:late.filter(t=>t.assignee_id===user.id).length };
+    const clientCount=["manager","head"].includes(role)?clientsFor(user,"").filter(c=>role==="manager"?ownership.mine(user,c):!ownership.current(c.id)&&ownership.allowed(user,c)).length:0;
+    return {...common,clientCount,comparison,portfolio,queue,lateContracts,debt:require("./servicing").money(lateContracts.reduce((a,l)=>a+l.overdue,0)), summary: role?null:portfolioSummary(ews,user), keyRate, deals: visibleDeals(user), team,lateTasks:late.length,myLate:late.filter(t=>t.assignee_id===user.id).length };
   }
 
   // Поля сделки из формы (запуск и правка). Ошибка — {status: 400, field}
@@ -263,15 +270,17 @@ function createApp(db, opts = {}) {
     // по этому ИНН уже есть сделки в работе — новая создаётся только после явного подтверждения
     // (без ИНН — у клиента с тем же наименованием)
     const known = selected || (v.inn ? clients.byInn(v.inn) : v.client.name ? clients.list(v.client.name).find((c) => !c.inn && norm(c.name) === norm(v.client.name)) : null);
-    if(known && !accessibleClient(user,known,true))throw Object.assign(new Error("Клиент недоступен для изменения."),{status:403});
+    if(known && !canLaunch(user,known))throw Object.assign(new Error("Клиент недоступен для изменения."),{status:403});
     const dups = f.dup_ok !== "1" ? visibleDeals(user).filter((d) => !d.outcome && (!selected || (!d.archived_at && !contracts.byDeal(d.id))) && ((v.inn && d.inn === v.inn) || (known && d.client_id === known.id))) : [];
     if (dups.length) throw Object.assign(new Error(v.inn ? "По этому ИНН уже есть сделки в работе." : "У клиента с таким наименованием уже есть сделки в работе."), { status: 409, dups, byInn: !!v.inn });
     let sum = { title: null, cls: null, note: v.inn ? null : "ИНН ещё не указан" };
     if (v.inn) sum = checkSummary(v.inn, await checkClient(user, v.inn));
     // наименование: введённое пользователем > DaData > временное «ИНН …»
     const fromSource = v.inn && sum.ok && sum.title !== `ИНН ${v.inn}` ? sum.title : null;
-    let client = selected || clients.ensure({ inn: v.inn, name: v.client.name || fromSource || (v.inn ? `ИНН ${v.inn}` : null), source: v.client.name ? "manual" : fromSource ? "dadata" : "placeholder", contact_name: v.client.contact_name, phone: v.client.phone });
-    if (client && fromSource) client = clients.nameFromSource(client.id, fromSource);
+    const existing=selected||(v.inn?clients.byInn(v.inn):known);
+    if(existing&&!canLaunch(user,existing))throw Object.assign(new Error("Проверьте закрепление клиента."),{status:403});
+    let client = selected || (existing&&ownership.mine(user,existing)?existing:null) || clients.ensure({ inn: v.inn, name: v.client.name || fromSource || (v.inn ? `ИНН ${v.inn}` : null), source: v.client.name ? "manual" : fromSource ? "dadata" : "placeholder", contact_name: v.client.contact_name, phone: v.client.phone });
+    if (client && fromSource && accessibleClient(user,client,true)) client = clients.nameFromSource(client.id, fromSource);
     const title = client ? client.name : `Без клиента${v.asset ? ` · ${v.asset}` : ""}`;
     return deals.create({ ...v, title, client_id: client?.id ?? null, cls: sum.cls, note: sum.note, userId: user.id });
   }
@@ -310,12 +319,14 @@ function createApp(db, opts = {}) {
     // Сохранена совместимость со старыми ссылками на главную.
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
     "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); const filter=url.searchParams.get("profile")||"";
+      const owner=url.searchParams.get("owner")||"";
       const list=clientsFor(u,q).map(c=>{
         const cached=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
         const key=commercial.decision(commercial.profile(profiles.latest(c),cached)).key;
-        return {...c,key,deals:clientDeals(u,c)};
+        return {...c,key,manager:ownership.current(c.id),deals:clientDeals(u,c)};
       });
-      return VC.clientsPage(u,{q,filter,canEdit:can(u,"deals.edit"),clients:list.filter(c=>!filter||c.key===filter)}); }],
+      return VC.clientsPage(u,{q,filter,owner,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
+        (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))}); }],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
@@ -559,7 +570,7 @@ function createApp(db, opts = {}) {
       let f = await H.readForm(req);
       const selected=fromClient && clients.get(+fromClient[1]);
       if(fromClient){
-        if(!accessibleClient(user,selected,true))return forbidden();
+        if(!canLaunch(user,selected))return forbidden();
         f={once:f.once,asset:f.asset,amount:f.amount,dup_ok:f.dup_ok,inn:selected.inn,client_name:selected.name};
       }
       try {
@@ -572,7 +583,7 @@ function createApp(db, opts = {}) {
         if(selected){
           if(e.status===403)return forbidden();
           return H.send(res,e.status,VC.clientPage(user,{client:selected,...contractModel(user,selected),
-            deals:clientDeals(user,selected),canEdit:true,party:selected.inn?(await checkClient(user,selected.inn)).party:null,
+            deals:clientDeals(user,selected),canEdit:accessibleClient(user,selected,true),party:selected.inn?(await checkClient(user,selected.inn)).party:null,
             launch:{values:f,errors:e.errors,error:e.message,dups:e.dups}}));
         }
         // ошибка ввода — у полей формы на дашборде, введённые значения сохраняются
@@ -786,14 +797,27 @@ function createApp(db, opts = {}) {
       }
     }
 
+    const ownerPath=p.match(/^\/clients\/(\d+)\/manager$/);
+    if(ownerPath&&req.method==="POST"){
+      if(!user||!can(user,"pages.view"))return forbidden();
+      const f=await H.readForm(req),c=clients.get(+ownerPath[1]);
+      if(!c||!accessibleClient(user,c))return forbidden();
+      try{
+        const name=ownership.save(user,c,f);
+        return done(res,"/clients/"+c.id+"#manager","Клиент закреплён · "+name);
+      }catch(e){
+        if(!e.status)throw e;
+        return H.send(res,e.status,V.errorPage(user,e.status,e.message));
+      }
+    }
     const commercialPath=p.match(/^\/clients\/(\d+)\/commercial$/);
     if(commercialPath&&req.method==="POST"){
       if(!user)return forbidden();
       const c=clients.get(+commercialPath[1]);
-      if(!c||!accessibleClient(user,c,true)||!can(user,"deals.edit"))return forbidden();
+      if(!c||!canLaunch(user,c)||!can(user,"deals.edit"))return forbidden();
       const f=await H.readForm(req),party=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
       try{
-        if(!accessibleClient(user,clients.get(c.id),true))return forbidden();
+        if(!canLaunch(user,clients.get(c.id)))return forbidden();
         profiles.save(clients.get(c.id),user,f,party);
         return done(res,"/clients/"+c.id+"#commercial","Коммерческий профиль обновлён.");
       }catch(e){

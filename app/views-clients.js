@@ -34,7 +34,7 @@ function clientLaunch(c,form={}) {
 function clientsPage(user, m) {
   const rows = m.clients.map((c) => {
     const a = live(c.deals);
-    return `<tr><td><a href="/clients/${c.id}">${esc(c.name)}</a>${c.inn?`<br><a class="profile-link" href="/clients/${c.id}#commercial">${require("./commercial").labels[c.key]}</a>`:""}</td><td>${esc(c.inn || "—")}</td><td>${esc(c.contact_name || "—")}</td><td>${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "—"}</td><td class="r">${a.length}</td><td class="r">${a.length ? mln(sum(a)) : "—"}</td></tr>`;
+    return `<tr><td><a href="/clients/${c.id}">${esc(c.name)}</a>${c.manager||m.owner==="free"?`<a class="owner-link" href="/clients/${c.id}#manager">${c.manager?esc(c.manager.name):"Назначить менеджера"}</a>`:""}${c.inn?`<br><a class="profile-link" href="/clients/${c.id}#commercial">${require("./commercial").labels[c.key]}</a>`:""}</td><td>${esc(c.inn || "—")}</td><td>${esc(c.contact_name || "—")}</td><td>${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "—"}</td><td class="r">${a.length}</td><td class="r">${a.length ? mln(sum(a)) : "—"}</td></tr>`;
   }).join("");
   return layout({
     title: "Клиенты",
@@ -42,9 +42,9 @@ function clientsPage(user, m) {
     active: "clients",
     body: `<h1>Клиенты</h1>
 <p class="muted small">Клиент появляется вместе с первой сделкой: по ИНН (наименование — из DaData) или по введённому наименованию.</p>
-<form class="search-row" method="get" action="/clients" role="search"><label class="sr" for="cq">Поиск клиента</label><input id="cq" name="q" value="${esc(m.q)}" placeholder="Наименование, ИНН, контакт или телефон"><select aria-label="Коммерческий профиль" name="profile" class="profile-filter"><option value="">Все профили</option>${Object.entries(require("./commercial").labels).map(([key,title])=>`<option value="${key}" ${m.filter===key?"selected":""}>${title}</option>`).join("")}</select><button type="submit">Найти</button>${m.q||m.filter ? ' <a class="btn" href="/clients">Сбросить</a>' : ""}</form>
+<form class="search-row" method="get" action="/clients" role="search"><label class="sr" for="cq">Поиск клиента</label><input id="cq" name="q" value="${esc(m.q)}" placeholder="Наименование, ИНН, контакт или телефон"><select aria-label="Коммерческий профиль" name="profile" class="profile-filter"><option value="">Все профили</option>${Object.entries(require("./commercial").labels).map(([key,title])=>`<option value="${key}" ${m.filter===key?"selected":""}>${title}</option>`).join("")}</select>${user.full||user.permits("transfer")||user.hasRole("manager")?`<select class="profile-filter" name="owner" aria-label="Закрепление"><option value="">Все клиенты</option>${user.full||user.permits("transfer")?`<option value="free" ${m.owner==="free"?"selected":""}>Без менеджера</option>`:""}${user.hasRole("manager")?`<option value="mine" ${m.owner==="mine"?"selected":""}>Мои клиенты</option>`:""}</select>`:""}<button type="submit">Найти</button>${m.q||m.filter||m.owner ? ' <a class="btn" href="/clients">Сбросить</a>' : ""}</form>
 ${rows ? `<div class="scroll"><table class="list-table commercial-list"><thead><tr><th>Клиент</th><th>ИНН</th><th>Контактное лицо</th><th>Телефон</th><th class="r">Сделок в работе</th><th class="r">Сумма в работе</th></tr></thead><tbody>${rows}</tbody></table></div>`
-  : `<p class="empty">${m.filter?"Нет клиентов с выбранным профилем. Измените отбор.":m.q ? `По запросу «${esc(m.q)}» клиентов нет. Проверьте написание или ищите по ИНН или телефону.` : "Клиентов пока нет — они появятся вместе с первой сделкой."}${m.canEdit ? ' <a href="/#new">Создать сделку</a>' : ""}</p>`}`,
+  : `<p class="empty">${m.owner?"По этому отбору клиентов нет.":m.filter?"Нет клиентов с выбранным профилем. Измените отбор.":m.q ? `По запросу «${esc(m.q)}» клиентов нет. Проверьте написание или ищите по ИНН или телефону.` : "Клиентов пока нет — они появятся вместе с первой сделкой."}${m.canEdit ? ' <a href="/#new">Создать сделку</a>' : ""}</p>`}`,
   });
 }
 
@@ -75,7 +75,7 @@ function clientPage(user, m) {
     <h2>Клиент</h2>
     <dl class="kv"><dt>Контактное лицо</dt><dd>${esc(c.contact_name || "—")}</dd><dt>Телефон</dt><dd>${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "—"}</dd><dt>Email</dt><dd>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</dd>${c.note ? `<dt>Примечание</dt><dd>${esc(c.note)}</dd>` : ""}</dl>
     ${partyInfo(c, m.party)}
-    <div class="actions client-actions">${m.canEdit ? clientLaunch(c,m.launch) : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</div>
+    <div class="actions client-actions">${(m.canLaunch??m.canEdit) ? clientLaunch(c,m.launch) : ""}${c.inn ? `<a class="btn" href="/check?inn=${esc(c.inn)}">Отчётность и класс по ИНН</a>` : ""}</div>
   ${m.canEdit ? `<details class="edit client-edit"${m.form ? " open" : ""}><summary><h3>Изменить контакты и примечание</h3></summary>
 <form method="post" action="/clients/${c.id}/edit" class="eform" data-draft>
   ${field("name", "Наименование")}
@@ -88,7 +88,8 @@ function clientPage(user, m) {
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
 </form></details>` : ""}
   </section>
-  ${c.inn?require("./commercial").panel(m):""}
+  ${require("./client-owners").panel(c,m.ownership)}
+  ${c.inn?require("./commercial").panel({...m,canEdit:m.canLaunch??m.canEdit}):""}
   <section class="panel wide ct-sales">
     <h2>Сделки клиента</h2>
     <p>${a.length ? `В работе: <b>${a.length}</b> на <b>${mln(sum(a))}</b>` : "В работе сделок нет"}${closed ? ` · закрыто или в архиве: ${closed}` : ""}</p>

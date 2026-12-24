@@ -683,3 +683,17 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
   .commercial-list td:first-child br{display:none}
   .commercial-list td:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px}
 }
+
+.client-owner {scroll-margin-top:76px}
+.client-owner .ct-back {display:inline-flex;align-items:center;min-height:44px}
+.client-owner .owner-choice {display:flex;align-items:center;gap:12px;padding:10px;border:1px solid var(--muted);border-radius:8px;cursor:pointer;min-height:44px}
+.client-owner .owner-choice:has(:checked) {border-color:var(--accent)}
+.client-owner .owner-choice:focus-within {outline:2px solid var(--accent);outline-offset:2px}
+.client-owner .owner-choice input {width:20px;min-width:20px;min-height:20px;height:20px;accent-color:var(--accent)}
+.client-owner .ct-form button {justify-self:start;min-height:44px}
+.commercial-list .owner-link {display:flex;align-items:center;min-height:44px;font-size:14px}
+.commercial-list .owner-link+br {display:none}
+.search-row:has([name=owner]) {display:flex;flex-wrap:wrap}
+
+.client-owner .owner-load {display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px}
+.client-owner .owner-load span {white-space:nowrap}
