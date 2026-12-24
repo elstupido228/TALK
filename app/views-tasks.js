@@ -45,11 +45,11 @@ function dealTasks(d, m) {
 }
 
 function item(t,back){
-  if(t.done_at)return taskItem(t,{canEdit:t.canToggle,back,showDeal:true});
+  if(t.done_at&&t.deal_id)return taskItem(t,{canEdit:t.canToggle,back,showDeal:true});
   if(t.deal_id)t={...t,href:"/deals/"+t.deal_id+"#tasks",label:t.deal_title};
   const label=t.href.startsWith("/clients/")?"Клиент":t.href.startsWith("/contracts/")?"Договор":"Сделка";
-  return `<li class="todo ${t.due?status(t):"undated"}">${t.due?dueBadge(t):'<span class="due">Без срока</span>'}
-    <a class="work-link" href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span></a>
+  return `<li class="todo ${t.done_at?"done":t.due?status(t):"undated"}">${t.done_at?`<span class="due done">${new Date(t.done_at).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})}</span>`:t.due?dueBadge(t):'<span class="due">Без срока</span>'}
+    <a class="work-link" href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span>${t.done_at?`<span>${t.employee===t.assignee_id?"":esc(t.author)+" · "}${esc(t.result)}</span>`:""}</a>
     ${t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
 }
 function myTasksPanel(list,user,team,canEdit){
@@ -66,7 +66,7 @@ function tasksPage(user,m){
   const employee=m.mine?user.id:Number.isSafeInteger(m.employee)&&m.employee>0?m.employee:null;
   const back=m.mine?"/tasks":"/tasks?all=1"+(employee?"&employee="+employee:"");
   const matches=t=>!employee||t.assignee_id===employee;
-  const list=m.tasks.filter(matches),done=m.done.filter(matches);
+  const list=m.tasks.filter(matches),done=m.done.filter(matches).slice(0,50);
   const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
   return layout({title:"Задачи",user,active:"tasks",body:`<h1>Задачи</h1>
 <p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
@@ -77,7 +77,7 @@ ${group("Просрочено",list.filter(t=>t.due&&status(t)==="overdue"))}
 ${group("Сегодня",list.filter(t=>t.due&&status(t)==="today"))}
 ${group("Без срока",list.filter(t=>!t.due))}
 ${group("Дальше",list.filter(t=>t.due&&["soon","later"].includes(status(t))))}
-${done.length?`<details class="panel wide tasks-done"><summary><h2>Выполненные по сделкам</h2></summary><ul class="todo-list">${done.map(t=>item(t,back)).join("")}</ul></details>`:""}
+${done.length?`<details class="panel wide tasks-done"><summary><h2>Выполненные · ${done.length}</h2></summary><ul class="todo-list">${done.map(t=>item(t,back)).join("")}</ul></details>`:""}
 </div>`});
 }
 

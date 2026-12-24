@@ -108,7 +108,7 @@ function createApp(db, opts = {}) {
   const {paymentsStore,lines}=require("./contract-payments");
   const ledger=paymentsStore(db,ews.model);
   const approval=require("./approval");
-  const work=require("./servicing").servicing(db,contracts,ledger,org,deals);
+  const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
   const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
@@ -313,7 +313,7 @@ function createApp(db, opts = {}) {
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
     "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).slice(0,50).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))})), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: [...work.completed(u),...tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))}))].sort((a,b)=>b.done_at-a.done_at), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],

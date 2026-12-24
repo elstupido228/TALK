@@ -474,7 +474,9 @@ test("Границы очереди по договору и задача кли
   assert.equal((await post("task",0,0)).code,303);
   assert.match((await req("/tasks")).text,/Сверка адреса/);
   assert.equal((await post("complete",1,1)).code,303);
-  assert.doesNotMatch((await req("/tasks")).text,/Сверка адреса/);
+  const [active,history]=(await req("/tasks")).text.split('class="panel wide tasks-done"');
+  assert.doesNotMatch(active,/Сверка адреса/);
+  assert.match(history,/Сверка адреса/);
 });
 
 test("Единая очередь — сроки клиента и сделки, договор без срока и изоляция ролей",async t=>{
@@ -783,4 +785,31 @@ test("Оплата старейшего срока снимает направл
   assert.match((await req("/tasks")).text,/Проверить направление в СПА/);
   await view(6);
   assert.equal((await req("/contracts/1")).code,403);
+});
+
+test("Руководитель поручает работу по клиенту и договору, видит результат в задачах",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where id=1").employee;
+  const outsider=one("select employee from assignments where id=6").employee;
+  const client=one("select client_id from contracts where id=3").client_id;
+  for(const [path,version] of [["/contracts/3",1],["/clients/"+client,0]]){
+    const send=(fields)=>req(path+"/work",{kind:"task",note:"Сверка "+path,last:0,version,owner,token:require("node:crypto").randomUUID(),...fields});
+    await view(2);
+    assert.ok((await req(path)).text.includes('value="'+owner+'">Анна Демо'));
+    assert.equal((await send({owner:outsider})).code,403);
+    assert.equal((await send({})).code,303);
+    const id=one("select max(id) id from work_events").id;
+    const finish={kind:"complete",prior:id,last:id,note:"Готово "+path,owner:""};
+    assert.equal((await send(finish)).code,403);
+    await view(1);
+    assert.ok((await req("/tasks")).text.includes("Сверка "+path));
+    assert.equal((await send(finish)).code,303);
+    await view(2);
+    assert.ok((await req("/tasks?all=1&employee="+owner)).text.includes("Готово "+path));
+    assert.ok(!(await req("/tasks")).text.includes("Готово "+path));
+    await view(6);
+    assert.ok(!(await req("/tasks?all=1")).text.includes("Готово "+path));
+  }
 });

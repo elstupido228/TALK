@@ -25,7 +25,7 @@ function allocate(events,paid){
 }
 const titles={cancelReferral:"Направление в СПА снято автоматически",...approval.titles,reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
 const subject={client:"client_id",contract:"contract_id",deal:"deal_id"};
-function servicing(db,contracts,ledger,org,deals){
+function servicing(db,contracts,ledger,org,deals,clientVisible){
   db.exec(`CREATE TABLE IF NOT EXISTS work_events(
     id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients, contract_id INTEGER REFERENCES contracts, deal_id INTEGER REFERENCES deals,
     kind TEXT NOT NULL, note TEXT NOT NULL, due TEXT, amount INTEGER, paid INTEGER, episode TEXT,
@@ -137,6 +137,10 @@ function servicing(db,contracts,ledger,org,deals){
       check(s.actions.includes(kind),"Действие недоступно.",403);
       check(note.length<=1000 && (note||kind==="promise"||kind==="assign"&&s.start||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
+      if(kind==="task"&&f.owner&&Number(f.owner)!==u.id){
+        owner=Number(f.owner);
+        check(recipients(u,type,row).some(a=>a.id===owner),"Сотрудник недоступен для этой задачи. Обновите карточку.",403);
+      }
       if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
       if(kind==="promise"){amount=cents(f.amount);check(amount<=s.available,"С учётом других обещаний доступно "+money(s.available)+".");}
       if(kind==="complete"||(["contact","promise"].includes(kind)&&Number(f.prior))){
@@ -232,10 +236,33 @@ function servicing(db,contracts,ledger,org,deals){
     }
     return list.sort((a,b)=>(a.due||"").localeCompare(b.due||""));
   }
+  function recipients(u,type,row){
+    if(!u.limited&&!u.full)return [];
+    return all("SELECT u.id,u.name FROM users u JOIN staff s ON s.id=u.id WHERE u.disabled=0 ORDER BY u.name,u.id").filter(a=>{
+      if(a.id===u.id||!u.candidate(a.id,"tasks"))return false;
+      const staff=org.context(a);
+      if(type==="contract")return staff.permits("tasks",{owner_id:row.owner_id,stage:"monitoring"});
+      return staff.permits("tasks")&&clientVisible(staff,row);
+    });
+  }
+  function completed(u){
+    const records=all(`SELECT t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
+        r.note AS result,r.at AS done_at,r.kind,r.amount,r.due,r.employee,b.name AS author,
+        t.client_id,t.contract_id,c.name,k.number,k.owner_id
+      FROM work_events t JOIN work_events r ON r.prior=t.id
+      JOIN users a ON a.id=t.owner JOIN users b ON b.id=r.employee
+      LEFT JOIN contracts k ON k.id=t.contract_id JOIN clients c ON c.id=COALESCE(t.client_id,k.client_id)
+      WHERE t.kind='task' AND r.kind IN ('complete','contact','promise') ORDER BY r.at DESC`);
+    return records.filter(t=>t.client_id?clientVisible(u,{id:t.client_id}):contracts.visible(u,{id:t.contract_id,owner_id:t.owner_id})).map(t=>({
+      ...t,href:t.client_id?"/clients/"+t.client_id+"#work":"/contracts/"+t.contract_id+"#work",
+      label:t.name+(t.number?" · № "+t.number:""),
+      result:t.kind==="promise"?"Обещание "+money(t.amount)+" до "+date(t.due)+(t.result?" · "+t.result:""):t.result
+    }));
+  }
   function model(u,type,row){
     const s=state(u,type,row,type==="contract"?ledger.read(row,undefined,true):null);
     const role=s.actions.some(k=>k==="request"||k==="route")?"analyst":s.actions.includes("refer")?"spa":s.actions.includes("assign")?"monitor":null;
-    return {...s,employee:u.id,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
+    return {...s,taskPeople:s.actions.includes("task")?recipients(u,type,row):[],employee:u.id,openJobs:s.jobs,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
   }
   function requested(u,d){
     if(!d||!u.hasRole("analyst")||!u.permits("review")||!UW.stages.includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;
@@ -246,6 +273,6 @@ function servicing(db,contracts,ledger,org,deals){
     const last=history("deal",id)[0];
     return UW.blocked(last)||approval.active(last)||last?.kind==="ready";
   };
-  return {outstanding,requested,model,state,record,queue,people,history};
+  return {completed,outstanding,requested,model,state,record,queue,people,history};
 }
 module.exports={servicing,titles,money,date};

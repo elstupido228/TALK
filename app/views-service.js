@@ -6,22 +6,25 @@ const actions={task:"Поставить себе задачу",complete:"Зав�
 function panel(s){
   if(!s||(!s.actions.length&&!s.events.length&&!s.owner))return "";
   function form(k){
+    const choose=k==="task"&&s.taskPeople.length;
+    const label=choose?"Поставить задачу":actions[k];
     const send=["assign","refer"].includes(k);
     if(send&&!s.people.length)return "<p>Нет доступного исполнителя для передачи.</p>";
     const start=k==="assign"&&s.start;
     const direct=start||k==="accept"||k==="return";
     const close=s.jobs.length&&["promise","contact","complete"].includes(k);
-    return `${direct?"":`<details><summary>${actions[k]}</summary>`}
+    return `${direct?"":`<details><summary>${label}</summary>`}
       <form class="ct-form" method="post" action="/${s.type}s/${s.id}/work" data-draft data-snapshot="${s.employee}-${k}">
       <input type="hidden" name="token" value="${randomUUID()}"><input type="hidden" name="version" value="${s.version}">
       <input type="hidden" name="kind" value="${k}"><input type="hidden" name="last" value="${s.events[0]?.id||0}">
+      ${choose?`<label>Исполнитель<select name="owner"><option value="${s.employee}">Я</option>${s.taskPeople.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
       ${start&&s.people.length===1?`<p>Специалист мониторинга · <b>${esc(s.people[0].name)}</b></p><input type="hidden" name="owner" value="${s.people[0].id}">`:send?`<label>Получатель<select name="owner" required>${start?'<option value="">Выберите специалиста</option>':""}${s.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
       ${close?`<label>Завершить задачу<select name="prior" required>${k==="complete"?"":'<option value="0">Без закрытия задачи</option>'}${s.jobs.map(j=>`<option value="${j.id}">${esc(j.note)}</option>`).join("")}</select></label>`:""}
       ${k==="promise"?`<label>Сумма обещания, ₽<input name="amount" value="${(s.available/100).toFixed(2)}" inputmode="decimal" required>
         <span class="muted">Без обещаний осталось ${money(s.available)}</span></label>`:""}
       ${["task","promise"].includes(k)?`<label>${k==="promise"?"Дата оплаты":"Срок, если нужен"}<input name="due" type="date" min="${today()}" ${k==="promise"?"required":""}></label>`:""}
       ${start||["accept","return"].includes(k)?"":`<label>${k==="task"?"Что сделать":send?"Основание передачи":k==="promise"?"Комментарий, если нужен":"Результат"}<textarea name="note" rows="2" maxlength="1000" ${k==="promise"?"":"required"}></textarea></label>`}
-      <button class="btn primary">${actions[k]}</button></form>${direct?"":"</details>"}`;
+      <button class="btn primary">${label}</button></form>${direct?"":"</details>"}`;
   }
   return `<section class="panel wide svc" id="work"><h2>${s.type==="client"?"Задачи клиента":"Сопровождение"}</h2>
     ${s.owner?`<p>Ответственный · ${esc(s.owner)}${s.status==="pending"?" · ожидает приёма в СПА":s.status==="accepted"?" · в работе СПА":s.needs?" · нужно связаться с клиентом":""}</p>`:""}
@@ -32,7 +35,7 @@ function panel(s){
     ${s.status==="pending"?`<p>Основание направления · ${esc(s.route.note)}</p>`:""}
     ${s.open.map(p=>`<p><b>${p.due<today()?"Срок обещания истёк":"Обещание до"} ${date(p.due)}</b><br>Осталось ${money(p.left)} из ${money(p.amount)}</p>`).join("")}
     ${s.open.length>1?"<p class='muted'>Оплаты засчитываются по порядку записи обещаний.</p>":""}
-    ${s.jobs.map(j=>`<p>${esc(j.note)} ${j.due?"до "+date(j.due):""}</p>`).join("")}
+    ${s.openJobs.map(j=>`<p><b>${esc(j.recipient)}</b> · ${esc(j.note)} ${j.due?"до "+date(j.due):""}</p>`).join("")}
     ${s.actions.map(form).join("")}
     ${s.type==="contract"&&s.events.length?`<details><summary>История сопровождения · ${s.events.length}</summary>`:""}
     ${s.events.map(e=>`<div class="svc-log"><b>${titles[e.kind]}</b> ${e.amount?money(e.amount):""} ${e.due?"до "+date(e.due):""} ${esc(e.note)}${e.kind==="promise"&&!s.open.some(p=>p.id===e.id)?" · исполнено":""}
