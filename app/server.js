@@ -108,6 +108,7 @@ function createApp(db, opts = {}) {
   const {paymentsStore,lines}=require("./contract-payments");
   const ledger=paymentsStore(db,ews.model);
   const approval=require("./approval");
+  const commercial=require("./commercial"),profiles=commercial.store(db);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
@@ -300,7 +301,7 @@ function createApp(db, opts = {}) {
     if (party.failed) return { ...m, error: `DaData: ${party.failed}` };
     const ok = (r) => (r.failed ? null : r);
     const portal = { contracts:contracts.all(user).filter(c=>c.inn===inn), client: accessibleClient(user,clients.byInn(inn))?clients.byInn(inn):null, deals: visibleDeals(user).filter((d) => d.inn === inn) };
-    return { ...m, party, fin: ok(fin), classes: fin.data?.reports ? annualClasses(fin.data) : [], margins: fin.data?.reports ? annualMargins(fin.data) : null, docs: fin.data?.reports ? toDocs(fin.data) : [], side: { kontur: ok(kontur), spark: ok(spark), onec: ok(onec), crm: ok(crm) }, portal };
+    return { ...m, review:profiles.latest(portal.client), party, fin: ok(fin), classes: fin.data?.reports ? annualClasses(fin.data) : [], margins: fin.data?.reports ? annualMargins(fin.data) : null, docs: fin.data?.reports ? toDocs(fin.data) : [], side: { kontur: ok(kontur), spark: ok(spark), onec: ok(onec), crm: ok(crm) }, portal };
   }
 
   // Страницы для вошедших: [путь, право, рендер]
@@ -308,7 +309,13 @@ function createApp(db, opts = {}) {
     "/contracts": ["pages.view",(u,url)=>contractView.registerPage(u,contracts.all(u),ledger,url.searchParams)],
     // Сохранена совместимость со старыми ссылками на главную.
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
-    "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); return VC.clientsPage(u, { q, canEdit: can(u, "deals.edit"), clients: clientsFor(u,q).map((c) => ({ ...c, deals: clientDeals(u,c) })) }); }],
+    "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); const filter=url.searchParams.get("profile")||"";
+      const list=clientsFor(u,q).map(c=>{
+        const cached=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
+        const key=commercial.decision(commercial.profile(profiles.latest(c),cached)).key;
+        return {...c,key,deals:clientDeals(u,c)};
+      });
+      return VC.clientsPage(u,{q,filter,canEdit:can(u,"deals.edit"),clients:list.filter(c=>!filter||c.key===filter)}); }],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
@@ -779,6 +786,25 @@ function createApp(db, opts = {}) {
       }
     }
 
+    const commercialPath=p.match(/^\/clients\/(\d+)\/commercial$/);
+    if(commercialPath&&req.method==="POST"){
+      if(!user)return forbidden();
+      const c=clients.get(+commercialPath[1]);
+      if(!c||!accessibleClient(user,c,true)||!can(user,"deals.edit"))return forbidden();
+      const f=await H.readForm(req),party=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
+      try{
+        if(!accessibleClient(user,clients.get(c.id),true))return forbidden();
+        profiles.save(clients.get(c.id),user,f,party);
+        return done(res,"/clients/"+c.id+"#commercial","Коммерческий профиль обновлён.");
+      }catch(e){
+        if(!e.status)throw e;
+        if(e.status===409)return H.send(res,409,V.errorPage(user,409,e.message));
+        const latest=profiles.latest(c);
+        return H.send(res,400,VC.clientPage(user,{client:c,...contractModel(user,c),party,
+          review:{...latest,...Object.fromEntries(["region","activity","sector","stop","claims","assets","source"].map(k=>[k,f[k]]))},
+          error:e.message,deals:clientDeals(user,c),canEdit:true}));
+      }
+    }
     // Клиент: карточка и правка
     const cp = p.match(/^\/clients\/(\d+)(\/edit)?$/);
     if (cp) {
@@ -788,8 +814,8 @@ function createApp(db, opts = {}) {
       if(user.limited && !accessibleClient(user,client,req.method==="POST"))return forbidden();
       if (!client) return H.send(res, 404, V.errorPage(user, 404, "Клиент не найден."));
       // сведения об организации (DaData, из кэша коннектора) — на карточке клиента всегда, не только в проверке по ИНН
-      const party = async () => (client.inn ? (await checkClient(user, client.inn)).party : null);
-      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), party: await party(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
+      const info = async () => ({review:profiles.latest(client),...(client.inn?await checkClient(user,client.inn):{})});
+      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
       if (cp[2] && req.method === "GET") return H.redirect(res, `/clients/${client.id}`);
       if (cp[2] && req.method === "POST") {
         if (!can(user, "deals.edit")) return H.send(res, 403, V.errorPage(user, 403, "Недостаточно прав."));
@@ -801,7 +827,7 @@ function createApp(db, opts = {}) {
           return done(res, `/clients/${client.id}`, changed.length ? `Сохранено: ${changed.map((k) => L[k]).join(", ")}` : "Изменений нет — данные клиента те же.");
         } catch (e) {
           if (!e.status) throw e;
-          return H.send(res, 400, VC.clientPage(user, { client, ...contractModel(user,client), party: await party(), deals: clientDeals(user,client), canEdit: true, form: { values: f, errors: e.errors } }));
+          return H.send(res, 400, VC.clientPage(user, { client, ...contractModel(user,client), ...await info(), deals: clientDeals(user,client), canEdit: true, form: { values: f, errors: e.errors } }));
         }
       }
     }

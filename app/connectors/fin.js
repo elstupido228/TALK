@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { fail } = require("./core");
 
-const CODES = ["1200", "1230", "1240", "1250", "1300", "1370", "1500", "1530", "1540", "1550", "1600", "1700", "2110", "2200", "2400"];
+const CODES = ["1200", "1230", "1240", "1250", "1300", "1370", "1500", "1520", "1530", "1540", "1550", "1600", "1700", "2110", "2200", "2400"];
 const BAL = CODES.filter((c) => c < "2000"), PNL = CODES.filter((c) => c >= "2000");
 const validInn = (s) => /^(\d{10}|\d{12})$/.test(String(s || ""));
 const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));

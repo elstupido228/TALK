@@ -813,3 +813,47 @@ test("Руководитель поручает работу по клиенту
     assert.ok(!(await req("/tasks?all=1")).text.includes("Готово "+path));
   }
 });
+
+test("Коммерческий профиль — исключения, граница исков и отсутствие данных",()=>{
+  const {decision,regionOf,profile,panel}=require("../app/commercial");
+  const f={region:"ok",sector:"ok",activity:"ok",stop:"ok",claims:"100",assets:"1000"};
+  assert.equal(decision(f).key,"pass");
+  assert.equal(decision({...f,claims:"101"}).key,"review");
+  assert.equal(decision({...f,assets:"0"}).key,"review");
+  assert.equal(decision({...f,assets:""}).key,"pending");
+  assert.equal(decision({...f,claims:""}).key,"pending");
+  assert.equal(decision({...f,claims:"0",assets:""}).key,"pass");
+  for(const key of ["sector","activity","stop"])assert.equal(decision({...f,[key]:"block"}).key,"blocked");
+  for(const code of ["DA","IN","KB","KC","SE","CE","STA"]){
+    const party={data:{regionCode:"RU-"+code}};
+    assert.equal(decision(profile(f,party)).key,"blocked");
+    assert.equal(regionOf({...party,stale:true}),"");
+  }
+  assert.equal(regionOf({data:{regionCode:"RU-KDA"}}),"ok");
+  assert.equal(regionOf({data:{address:"Москва"}}),"");
+  const fin={data:{reports:[{year:2025,pnl:{current:{2110:200000}},balance:{current:{1520:100000}}}]}};
+  assert.match(panel({fin}),/50%<\/dd>/);
+  fin.data.reports[0].pnl.current[2110]=0;
+  assert.doesNotMatch(panel({fin}),/Infinity|NaN/);
+});
+test("Профиль клиента — сохранение, права, фильтр и отсутствие кредитного решения",async t=>{
+  const {one,login}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const path="/clients/5/commercial";
+  const f={version:0,inn:"0000000001",source:"Выписка <демо>",sector:"ok",region:"ok",activity:"ok",stop:"ok",claims:"110000",assets:"1000000"};
+  const before=one("select * from deals where id=5");
+  await view(1);
+  assert.match((await req("/clients/5")).text,/Проверить ограничения/);
+  assert.equal((await req(path,{...f,claims:"3.5"})).code,400);
+  assert.equal((await req(path,f)).code,303);
+  assert.equal((await req(path,f)).code,409);
+  assert.match((await req("/clients?profile=review")).text,/href="\/clients\/5#commercial"/);
+  assert.doesNotMatch((await req("/clients?profile=blocked")).text,/href="\/clients\/5#commercial"/);
+  const check=(await req("/check?inn="+f.inn)).text;
+  assert.match(check,/Индивидуальный разбор/);
+  assert.match(check,/Выписка &lt;демо&gt;/);
+  assert.deepEqual(one("select * from deals where id=5"),before);
+  await view(6);
+  assert.equal((await req(path,f)).code,403);
+  assert.doesNotMatch((await req("/check?inn="+f.inn)).text,/Выписка &lt;демо&gt;/);
+});

@@ -216,7 +216,7 @@ ${sb("Контур.Фокус", side.kontur, (d) => `<p>Арбитраж (отв
 ${sb("СПАРК", side.spark, (d) => `<p>Должная осмотрительность: ${d.due_diligence_index} · платёжная дисциплина: ${d.payment_discipline_index} · финансовый риск: ${d.financial_risk_index}</p>`)}
 ${registered?"":sb("1С", side.onec, (d) => `<p>${d.contracts.map((c) => `${esc(c.number)} — ${esc(c.asset)}, ${nf(c.amount_mln)} млн руб.${c.overdue_days ? `, просрочка ${c.overdue_days} дн.` : ""}`).join("<br>")}</p>`)}
 </div>`;
-    body = card + fin + sides;
+    body = card + require("./commercial").panel({...m,client:pc,fromCheck:true}) + fin + sides;
   }
   return layout({
     title: m.party?.data?.name ? `${m.party.data.name} — проверка по ИНН` : "Проверка по ИНН",

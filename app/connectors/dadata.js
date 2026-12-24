@@ -13,7 +13,7 @@ function card(d) {
     name: d.name?.short_with_opf || d.name?.full_with_opf || null, full_name: d.name?.full_with_opf || null,
     status: d.state?.status || null, status_label: STATUS[d.state?.status] || d.state?.status || null,
     registered: iso(d.state?.registration_date), liquidated: iso(d.state?.liquidation_date),
-    address: d.address?.value || null, okved: d.okved || null,
+    regionCode: d.address?.data?.region_iso_code || null, address: d.address?.value || null, okved: d.okved || null,
     management: d.management ? { name: d.management.name, post: d.management.post, since: iso(d.management.start_date) } : d.fio ? { name: [d.fio.surname, d.fio.name, d.fio.patronymic].filter(Boolean).join(" "), post: "Индивидуальный предприниматель", since: null } : null,
   };
 }
