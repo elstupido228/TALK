@@ -3,7 +3,7 @@
 const { norm } = require("./clients");
 const STAGES = require("./stages");
 
-const STATUSES = { signed:"Подписаны", active: "В работе", refused: "Отказы", archived: "Архив", all: "Все" };
+const STATUSES = { paused:"Отложенные", signed:"Подписаны", active: "В работе", refused: "Отказы", archived: "Архив", all: "Все" };
 
 // Наборы для плиток главной: одна функция и для числа на плитке, и для списка, в который ведёт плитка
 const STUCK_DAYS = 14;
@@ -37,7 +37,7 @@ const matches = (d, q) => {
   const s = norm(q), digits = q.replace(/\D/g, "");
   return norm(d.title).includes(s) || norm(d.comment).includes(s) || norm(d.note).includes(s) || (!/[a-zа-яё]/i.test(q) && digits.length >= 3 && (d.inn || "").includes(digits)) || (/^№?\s*\d+$/.test(q) && String(d.id) === digits);
 };
-const statusOf = (d) => (d.signed ? "signed" : d.archived_at ? "archived" : d.outcome ? "refused" : "active");
+const statusOf = (d) => (d.signed ? "signed" : d.archived_at ? "archived" : d.outcome ? "refused" : d.paused?"paused":"active");
 
 function filterDeals(ds, f, userId) {
   const owner = f.owner === "me" ? userId : f.owner ? Number(f.owner) : null;

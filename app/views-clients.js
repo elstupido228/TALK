@@ -5,8 +5,8 @@ const STAGES = require("./stages");
 const { layout, fdate } = require("./views");
 
 const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
-const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
-const stageTitle = (d) => (d.archived_at ? "Архив" : d.signed ? "Подписан" : d.stage==="contract" && !d.outcome ? (d.preparing?"Подготовка договора":"Проверить подпись") : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
+const live = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed && !d.paused);
+const stageTitle = (d) => (d.paused ? "Отложено" : d.archived_at ? "Архив" : d.signed ? "Подписан" : d.stage==="contract" && !d.outcome ? (d.preparing?"Подготовка договора":"Проверить подпись") : d.outcome ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
 const SOURCE = { manual: "наименование введено вручную", dadata: "наименование из DaData", placeholder: "наименование временное — DaData ещё не ответила" };
 function clientLaunch(c,form={},event) {
   const {values:v={},errors={},dups=[]}=form;
@@ -89,6 +89,7 @@ function clientPage(user, m) {
   <div class="form-actions"><button type="submit" data-busy-text="Сохраняю…">Сохранить</button><button type="button" class="cancel" data-cancel>Отмена</button></div>
 </form></details>` : ""}
   </section>
+  ${m.timeline?.length?`<details class="panel wide tracker" id="history"><summary>История клиента · ${m.timeline.length}</summary>${m.timeline.map(e=>`<a class="track-history" href="${esc(e.path)}"><span>${new Date(e.ts).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})} · ${esc(e.who||"Портал")}</span>${esc(e.text)}</a>`).join("")}</details>`:""}
   ${require("./investments").panel(c,m)}
   ${require("./client-owners").panel(c,m.ownership)}
   ${c.inn?require("./commercial").panel({...m,canEdit:m.canLaunch??m.canEdit}):""}

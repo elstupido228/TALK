@@ -15,7 +15,7 @@ const { PIPE } = DF;
 const OVERDUE = ["overdue_30", "overdue_30plus"];
 const FORWARD = [...PIPE, "monitoring"]; // обычный ход сделки; просрочка — не «следующий шаг», а событие
 const REFUSAL_REASONS = ["Стоп-фактор: класс 3 на всех четырёх датах", "Клиент не прошёл проверку", "Клиент отказался", "Не устроили условия", "Другое"];
-const active = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed);
+const active = (ds) => ds.filter((d) => !d.outcome && !d.archived_at && !d.signed && !d.paused);
 const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
 const daysAgo = (t) => Math.max(0, Math.floor((Date.now() - t) / 86400000));
 const ago = (t) => { const d = daysAgo(t); return d === 0 ? "сегодня" : `${d} ${plural(d, "день", "дня", "дней")}`; };
@@ -113,8 +113,8 @@ function dealCard(d, canEdit, task) {
   const signal = d.signed?`<span>Подписан №${esc(d.contractNumber)}</span>`:d.outcome ? `<span class="small refused-reason">Отказ: ${esc(d.outcome_reason)}</span>`
     : d.stop_factor && PIPE.includes(d.stage) ? `<span class="small refused-reason">Стоп-фактор</span>`
     : due || (DF.SETS.stuck.test(d) ? `<span class="small ktask stuck">${days} ${plural(days, "день", "дня", "дней")} на стадии</span>` : "");
-  return `<a class="kcard${d.demo ? " demo" : ""}" href="/deals/${d.id}" data-id="${d.id}"${canEdit && !d.outcome ? ' draggable="true"' : ""}${d.demo ? ' title="Условная сделка"' : ""}>
-  <b>${esc(d.title)}${d.cls ? ` ${clsBadge(d.cls)}` : ""}</b>
+  return `<a class="kcard${d.demo ? " demo" : ""}" href="/deals/${d.id}" data-id="${d.id}"${canEdit && !d.outcome && !d.paused ? ' draggable="true"' : ""}${d.demo ? ' title="Условная сделка"' : ""}>
+  <b>${d.paused?"Отложено · ":""}${esc(d.title)}${d.cls ? ` ${clsBadge(d.cls)}` : ""}</b>
   <span class="muted small">${esc(d.asset || "предмет не указан")}${d.amount_mln ? ` · ${mln(d.amount_mln)}` : ""}</span>
   ${d.owner_name || d.owner_email ? `<span class="muted small kowner">${esc(d.owner_name || d.owner_email)}</span>` : ""}
   ${signal}
@@ -374,7 +374,7 @@ function dealPage(user, m) {
   }[d.stage] || [];
   const stop = d.stop_factor && !d.outcome && PIPE.includes(d.stage);
   const waiting=require("./underwriting").blocked(m.work?.events[0])||approval.active(m.work?.events[0])||m.work?.events[0]?.kind==="ready";
-  const ed = m.canEdit && !d.archived_at && !m.sale; // сделка в архиве — только просмотр и возврат
+  const ed = m.canEdit && !m.pause && !d.archived_at && !m.sale; // сделка в архиве — только просмотр и возврат
   // инструменты стадии — второстепенные; главная кнопка одна: «Перевести на стадию …» (или «Оформить отказ» при
   // стоп-факторе), а после выдачи, где перехода «дальше» нет, — карточка клиента в мониторинге
   const actions = [];
@@ -401,7 +401,7 @@ ${d.outcome ? `<p class="refused-note" role="status"><b>Отказ</b> · ${esc(
 ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted small">Примечание:</span> ${esc(d.comment)}</p>` : ""}
 <div class="deal-grid">
 <div class="deal-main">
-  ${require("./views-review").panel(m.work,{...d,signed:!!m.sale},sign)}
+  ${m.pause?"":require("./views-review").panel(m.work,{...d,signed:!!m.sale},sign)}
   ${dealParameters(d,managed)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>
@@ -423,6 +423,9 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
     </details>` : ""}
   </section>
   ${m.canEdit && d.archived_at ? archiveZone(d) : ""}
+  ${m.pause?`<section class="panel"><h2>Отложено до ${esc(m.pause.due.split("-").reverse().join("."))}</h2><p>Чтобы вернуться к текущей стадии, выполните задачу по возврату.</p></section>`:ed&&m.canPause&&m.canTask&&!d.outcome&&["application","assessment"].includes(d.stage)?`<details class="panel tracker"><summary>Отложить заявку</summary><form method="post" class="ct-form" action="/deals/${d.id}/pause" data-draft>
+      <label>Следующее действие<input name="next" maxlength="240" required></label><label>Когда вернуться<input type="date" name="due" required min="${require("./tasks").today()}"></label>
+      <button class="btn primary">Отложить и создать задачу</button></form></details>`:""}
   ${m.tasks ? VT.dealTasks(d, {...m,canEdit:m.canTask}) : ""}
   ${feed(d, m)}
 </div>

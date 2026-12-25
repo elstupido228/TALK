@@ -92,12 +92,10 @@ function createApp(db, opts = {}) {
   // просроченные задачи: всего и у пользователя (плитка главной)
   // Одна выборка на запрос для меню, главной и страницы задач.
   function inbox(u){
-    const today=taskToday();
     const names=new Map(db.prepare("SELECT id,name FROM users").all().map(a=>[a.id,a.name]));
     const workItems=work.queue(u,contracts.all(u),accessibleClient).map(t=>({...t,assignee_name:names.get(t.assignee_id)}));
     const dealItems=openTasks(u).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))}));
-    const key=t=>t.due||today+"~";
-    return [...workItems,...dealItems].sort((a,b)=>key(a)<key(b)?-1:key(a)>key(b)?1:0);
+    return tracker.enrich(u,[...workItems,...dealItems],names);
   }
   // документы сделок — рядом с базой (DATA_DIR/files); в тестах — отдельный каталог (opts.filesDir)
   const files = createFiles(db, deals, opts.filesDir || path.join(process.env.DATA_DIR || path.join(__dirname, "..", "data"), "files"));
@@ -111,18 +109,20 @@ function createApp(db, opts = {}) {
   const commercial=require("./commercial"),profiles=commercial.store(db);
   const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
+  const tracker=require("./tracker").create(db,work,deals,contracts,tasks,clients,ews);
   const investments=require("./investments").store(db);
   const handover=require("./handover").handover(db,org,deals,contracts,work);
   const canLoad=(u,row)=>u.permits("upload",{owner_id:row.owner_id,stage:"monitoring"});
   const contractView=require("./views-contracts");
-  const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
+  const clientDeals=(u,c)=>deals.byClient(c.id).filter(u.visible).map(d=>({...d,paused:!!tracker.pause(d.id),preparing:d.stage==="contract"&&contracts.preparing(d.id),signed:!!contracts.byDeal(d.id)}));
   const contractModel=(u,c)=>({
-    events:investments.list(c),ownership:ownership.model(u,c),canLaunch:canLaunch(u,c),work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
+    timeline:tracker.timeline(u,c),events:investments.list(c),ownership:ownership.model(u,c),canLaunch:canLaunch(u,c),work:work.model(u,"client",c),contracts:contracts.list(u,c.id),
     register:u.permits("edit",{owner_id:u.id,stage:"monitoring"}) &&
       (!u.limited || deals.byClient(c.id).some(d=>u.permits("edit",d)))
   });
   const salesInfo=db.prepare("SELECT id,number,signed,amount FROM contracts WHERE deal_id=?");
   const visibleDeals = u => deals.list().filter(u.visible).map(d=>{
+    d.paused=!!tracker.pause(d.id);
     const sale=salesInfo.get(d.id);
     return sale?{...d,signed:sale.signed,contractNumber:sale.number,amount_mln:sale.amount/1e8}:d;
   });
@@ -264,7 +264,7 @@ function createApp(db, opts = {}) {
     const classes = client?.fin?.data?.reports?.length ? annualClasses(client.fin.data) : [];
     const documents=files.byDeal(deal.id);
     const basis=require("./underwriting").evidence(deal,client,classes,documents);
-    return { work:{...work.model(user,"deal",deal),...basis},deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files:documents };
+    return { pause:tracker.pause(deal.id),canPause:deal.owner_id===user.id&&user.permits("edit",deal)&&!work.outstanding(deal.id), work:{...work.model(user,"deal",deal),...basis},deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)).map(t=>({...t,paused:tracker.isPause(t.id)})), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files:documents };
   }
 
   async function launchDeal(user, f, selected) {
@@ -334,7 +334,7 @@ function createApp(db, opts = {}) {
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u); return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
     "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: [...work.completed(u),...tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))}))].sort((a,b)=>b.done_at-a.done_at), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tracker,url,employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: [...tracker.completed(u),...work.completed(u),...tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).map(t=>({...t,group:"sales",canToggle:!tracker.isPause(t.id)&&u.permits("tasks",deals.get(t.deal_id))}))].sort((a,b)=>b.done_at-a.done_at), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],
@@ -431,6 +431,23 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    const pausePath=p.match(/^\/deals\/(\d+)\/pause$/);
+    if((pausePath||p==="/tasks/signal")&&req.method==="POST"){
+      if(!user)return forbidden();
+      const f=await H.readForm(req);
+      try{
+        if(pausePath){
+          tracker.postpone(user,deals.get(+pausePath[1]),f);
+          return done(res,"/deals/"+pausePath[1]+"#tasks","Заявка отложена. Задача создана.");
+        }
+        tracker.closeSignal(user,f);
+        return done(res,safeNext(f.back||"/tasks"),"Проверка сохранена в истории клиента.");
+      }catch(e){
+        if(!e.status)throw e;
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,V.errorPage(user,e.status,e.message));
+      }
+    }
     if(p==="/handover"){
       if(!user)return H.redirect(res,"/login");
       if(!handover.allowed(user))return forbidden();
@@ -534,6 +551,7 @@ function createApp(db, opts = {}) {
         if (deals.get(+dm[1])?.outcome) return H.sendJson(res, 409, { error: { code: "refused", message: "Сделка закрыта отказом — сначала верните её в работу." } });
         const guard=approval.transitions(user,deals.get(+dm[1]),body.stage);
         if(guard)return H.sendJson(res,409,{error:{message:guard}});
+        if(tracker.pause(+dm[1]))return H.sendJson(res,409,{error:{message:"Сначала верните заявку в работу."}});
         if(work.outstanding(+dm[1]))return H.sendJson(res,409,{error:{message:"Закончите рассмотрение или отзовите запрос в сделке."}});
         const d = deals.move(+dm[1], body.stage, user.id);
         return d ? H.sendJson(res, 200, { deal: d }) : H.sendJson(res, 404, { error: { code: "not_found", message: "Нет такой сделки." } });
@@ -614,6 +632,8 @@ function createApp(db, opts = {}) {
       const deal = deals.get(+dp[1]);
       if (!user.visible(deal)) return H.send(res, 404, V.errorPage(user, 404, "Сделка не найдена."));
       if(req.method==="POST" && !user.permits(dp[2]==="/owner"?"transfer":dp[2]==="/tasks"?"tasks":"edit",deal))return forbidden();
+      if(req.method==="POST"&&tracker.pause(deal.id)&&["/archive","/refuse"].includes(dp[2]))
+        return H.send(res,409,V.errorPage(user,409,"Сначала верните заявку в работу."));
       if(req.method==="POST" && ["/stage","/refuse"].includes(dp[2]) && salesInfo.get(deal.id))
         return H.send(res,409,V.errorPage(user,409,"Договор уже подписан."));
       // адрес действия, открытый заново (обновление страницы после ошибки, закладка) — карточка сделки
@@ -738,6 +758,7 @@ function createApp(db, opts = {}) {
         if (deal.outcome) return H.send(res, 409, V.errorPage(user, 409, "Сделка закрыта отказом — сначала верните её в работу."));
         const guard=approval.transitions(user,deal,stage);
         if(guard)return H.send(res,409,V.errorPage(user,409,guard));
+        if(tracker.pause(deal.id))return H.send(res,409,V.errorPage(user,409,"Сначала верните заявку в работу."));
         if(work.outstanding(deal.id))return H.send(res,409,V.errorPage(user,409,"Закончите рассмотрение или отзовите запрос в сделке."));
         deals.move(deal.id, stage, user.id);
         return done(res, `/deals/${deal.id}`, stage === deal.stage ? "Стадия не изменилась." : `Стадия изменена: «${deals.stageTitle(deal.stage)}» → «${deals.stageTitle(stage)}»`);
@@ -765,6 +786,7 @@ function createApp(db, opts = {}) {
           ledger.save(row,user,{version:l.version,full:true,schedule,payments});
           return done(res,path+"#payments",l.version?"Оплата учтена.":"Создан условный график.");
         }
+        if(type==="deal"&&tracker.pause(id))throw Object.assign(Error("Сначала верните заявку в работу."),{status:409});
         let basis;
         if(type==="deal"&&["clarify","review","route","opinion","ready","approved","denied"].includes(f.kind)){
           const client=row.inn?await checkClient(user,row.inn):null;
@@ -775,6 +797,7 @@ function createApp(db, opts = {}) {
           basis=require("./underwriting").evidence(current,client,classes,files.byDeal(id));
           work.record(user,type,current,f,basis);
         }else work.record(user,type,row,f);
+        if(f.job&&f.back)return done(res,safeNext(f.back),"Результат сохранён.");
         return done(res,type==="deal"&&!user.visible(deals.get(id))?"/tasks":type==="contract"&&!contracts.visible(user,contracts.find(id))?"/contracts":path+"#work",({assign:"Договор передан в мониторинг.",accept:"Договор принят в СПА.",return:"Договор возвращён в сопровождение.",refer:"Договор направлен в СПА.",promise:"Обещание записано."})[f.kind]||"Результат сохранён.");
       }catch(e){
         if(!e.status)throw e;
@@ -920,7 +943,7 @@ function createApp(db, opts = {}) {
       const num = (v) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
       const date = (ms) => (ms ? new Date(ms).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }) : "");
       const stage = (d) => STAGES.find((s) => s.id === d.stage)?.title || d.stage;
-      const STATE = { signed:"подписан", active: "в работе", refused: "отказ", archived: "архив" };
+      const STATE = { paused:"отложена", signed:"подписан", active: "в работе", refused: "отказ", archived: "архив" };
       const head = ["№", "Клиент", "ИНН", "Предмет", "Сумма, млн руб.", "Стадия", "Состояние", "Причина отказа", "Ответственный", "На стадии, дней", "Следующая задача", "Срок задачи", "Последняя активность", "Создана"];
       const lines = rows.map((d) => [d.id, d.title, d.inn, d.asset, num(d.amount_mln), d.signed?("Подписан "+d.signed+" №"+d.contractNumber):stage(d), STATE[DF.statusOf(d)], d.outcome_reason, d.owner_name || d.owner_email, Math.floor((Date.now() - (d.stage_at || d.created_at)) / 86400000), t.get(d.id)?.text, t.get(d.id)?.due?.split("-").reverse().join("."), date(d.last_at || d.updated_at), date(d.created_at)].map(cell).join(";"));
       const name = `sdelki-${new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" })}.csv`;
@@ -936,8 +959,9 @@ function createApp(db, opts = {}) {
       if (!t) return H.send(res, 404, V.errorPage(user, 404, "Задача не найдена."));
       const target=deals.get(t.deal_id);
       if(!user.taskVisible(t,target)||!user.permits("tasks",target))return forbidden();
-      const back = safeNext((await H.readForm(req)).back || `/deals/${t.deal_id}#tasks`);
-      tasks.setDone(t.id, user.id, tp[2] === "done");
+      const f=await H.readForm(req),back=safeNext(f.back||`/deals/${t.deal_id}#tasks`);
+      try{tracker.finishDeal(user,t,f,tp[2]==="done");}
+      catch(e){if(!e.status)throw e;res.setHeader("X-Work-Error",encodeURIComponent(e.message));return H.send(res,e.status,V.errorPage(user,e.status,e.message));}
       return done(res, back, tp[2] === "done" ? `Задача выполнена: «${t.text}»` : `Задача снова в работе: «${t.text}»`);
     }
 

@@ -18,7 +18,7 @@ function dueBadge(t) {
 
 // одна задача; back — куда вернуться после «Выполнено»
 function taskItem(t, { canEdit, back, showDeal = false }) {
-  const toggle = canEdit ? `<form method="post" action="/tasks/${t.id}/${t.done_at ? "undo" : "done"}" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="${t.done_at ? "" : "done-btn"}" data-busy-text="…">${t.done_at ? "Вернуть в работу" : "Выполнено"}</button></form>` : "";
+  const toggle = canEdit&&!(t.paused&&t.done_at) ? `<form method="post" action="/tasks/${t.id}/${t.done_at ? "undo" : "done"}" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="${t.done_at ? "" : "done-btn"}" data-busy-text="…">${t.done_at ? "Вернуть в работу" : "Выполнено"}</button></form>` : "";
   return `<li class="todo ${status(t)}">${dueBadge(t)}<span class="ttext">${esc(t.text)}${showDeal ? ` <span class="muted small">· <a href="/deals/${t.deal_id}">${esc(t.deal_title)}</a></span>` : ""}<br><span class="muted small">${who(t)}</span></span>${toggle}</li>`;
 }
 
@@ -44,13 +44,17 @@ function dealTasks(d, m) {
 </section>`;
 }
 
+function runLink(t,back){
+  const path=back.startsWith("/tasks")?back:"/tasks";
+  return `<a class="btn track-run" href="${esc(path+(path.includes("?")?"&":"?")+"run="+t.job)}#execute">${t.kind==="risk"?"Проверить":"Результат"}</a>`;
+}
 function item(t,back){
   if(t.done_at&&t.deal_id)return taskItem(t,{canEdit:t.canToggle,back,showDeal:true});
   if(t.deal_id)t={...t,href:"/deals/"+t.deal_id+"#tasks",label:t.deal_title};
   const label=t.href.startsWith("/clients/")?"Клиент":t.href.startsWith("/contracts/")?"Договор":"Сделка";
   return `<li class="todo ${t.done_at?"done":t.due?status(t):"undated"}">${t.done_at?`<span class="due done">${new Date(t.done_at).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})}</span>`:t.due?dueBadge(t):'<span class="due">Без срока</span>'}
     <a class="work-link" href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span>${t.done_at?`<span>${t.employee===t.assignee_id?"":esc(t.author)+" · "}${esc(t.result)}</span>`:""}</a>
-    ${t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
+    ${t.job&&t.run&&(!t.deal_id||back!=="/")?runLink(t,back):t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
 }
 function myTasksPanel(list,user,team,canEdit){
   const href=team?"/tasks?all=1":"/tasks";
@@ -64,21 +68,40 @@ function myTasksPanel(list,user,team,canEdit){
 
 function tasksPage(user,m){
   const employee=m.mine?user.id:Number.isSafeInteger(m.employee)&&m.employee>0?m.employee:null;
-  const back=m.mine?"/tasks":"/tasks?all=1"+(employee?"&employee="+employee:"");
-  const matches=t=>!employee||t.assignee_id===employee;
+  const groups=require("./tracker").groups;
+  const category=m.url.searchParams.get("group");
+  const selected=Object.hasOwn(groups,category)?category:"";
+  const base=m.mine?"/tasks":"/tasks?all=1"+(employee?"&employee="+employee:"");
+  const suffix=base.includes("?")?"&":"?";
+  const back=base+(selected?suffix+"group="+selected:"");
+  const matches=t=>(!employee||t.assignee_id===employee)&&(!selected||t.group===selected);
+  const focus=m.url.searchParams.get("run");
+  const current=focus&&m.tasks.find(t=>t.job===focus&&matches(t));
+  const panel=current&&m.tracker.panel(user,current,back);
+  const people=new Map();
+  if(!m.mine&&!employee&&(user.full||user.permits("transfer")||user.hasRole("sales"))){
+    for(const t of m.tasks.filter(matches)){
+      if(!t.assignee_id)continue;
+      if(!people.has(t.assignee_id))people.set(t.assignee_id,[]);
+      people.get(t.assignee_id).push(t);
+    }
+  }
   const list=m.tasks.filter(matches),done=m.done.filter(matches).slice(0,50);
   const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
   return layout({title:"Задачи",user,active:"tasks",body:`<h1>Задачи</h1>
 <p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
 ${!m.mine&&employee?`<p>${list.length?who(list[0]):"Сотрудник"} · ${list.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
-<div class="dash unified">
+<nav class="track-filters" aria-label="Направление">${Object.entries({"":"Все направления",...groups}).map(([k,label])=>`<a href="${esc(base+(k?suffix+"group="+k:""))}" ${selected===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
+${people.size?`<details class="panel tracker"><summary>Контроль исполнения · сотрудников: ${people.size}</summary>${[...people].map(([id,ts])=>`<a class="track-history" href="/tasks?all=1&amp;employee=${id}${selected?"&amp;group="+selected:""}"><b>${who(ts[0])}</b><span>В работе ${ts.length} · просрочено ${ts.filter(t=>t.late).length} · без срока ${ts.filter(t=>!t.due).length} · нарушено обещаний ${ts.filter(t=>t.kind==="promise"&&t.late).length}</span></a>`).join("")}</details>`:""}
+${focus&&!panel?'<p role="status">Поручение уже обработано или недоступно. Проверьте очередь.</p>':""}
+<div class="track-layout${panel?" expanded":""}"><div class="dash unified">
 ${list.length?"":'<p class="panel wide">Открытых задач нет.</p>'}
 ${group("Просрочено",list.filter(t=>t.due&&status(t)==="overdue"))}
 ${group("Сегодня",list.filter(t=>t.due&&status(t)==="today"))}
 ${group("Без срока",list.filter(t=>!t.due))}
 ${group("Дальше",list.filter(t=>t.due&&["soon","later"].includes(status(t))))}
 ${done.length?`<details class="panel wide tasks-done"><summary><h2>Выполненные · ${done.length}</h2></summary><ul class="todo-list">${done.map(t=>item(t,back)).join("")}</ul></details>`:""}
-</div>`});
+</div>${panel||""}</div>`});
 }
 
 // отметка на карточке канбана: ближайшая открытая задача

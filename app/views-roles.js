@@ -75,7 +75,7 @@ function rolesPage(u,org,url,queue,{error="",form={}}={}) {
       const title=rights[k];
       const inherited=personal?jobs.map(a=>enabled(a.role,k)):[];
       const source=personal ? !jobs.length?"Нет назначений":inherited.every(Boolean)?"По роли разрешено":inherited.some(Boolean)?"Зависит от роли":"По роли запрещено" : "";
-      const notes=[source,k==="kpa"?"Для будущих поручений КПА":"",k==="map"?"Требуется мониторинг в области компании":k==="manage"?"Только в области компании":""].filter(Boolean).join(" · ");
+      const notes=[source,k==="kpa"?"Регистрация поручений в карточке клиента":"",k==="map"?"Требуется мониторинг в области компании":k==="manage"?"Только в области компании":""].filter(Boolean).join(" · ");
       const caption=`<span>${title}${notes?`<small>${notes}</small>`:""}${k==="read"?'<small class="ra-read-warning">Без просмотра остальные рабочие права не действуют.</small>':""}</span>`;
       if(fixed)return `<div class="ra-row">${caption}<span class="ra-note">${personal?"Свои права защищены":enabled(key,k)?"Разрешено":"Только персонально"}</span></div>`;
       const field="right_"+k;

@@ -40,9 +40,10 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   CREATE INDEX IF NOT EXISTS work_by_client ON work_events(client_id,id);
   CREATE INDEX IF NOT EXISTS work_by_deal ON work_events(deal_id,id);`);
   approval.init(db);
+  const tracker=require("./tracker");tracker.start(db);
   const all=(sql,...p)=>db.prepare(sql).all(...p);
   const get=(sql,...p)=>db.prepare(sql).get(...p);
-  const history=(type,id)=>all(`SELECT w.*,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision,p.department,p.result,p.authority,p.reference,p.decided,p.review_id FROM work_events w LEFT JOIN approval_details p ON p.event_id=w.id LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
+  const history=(type,id)=>all(`SELECT w.*,tc.category,tc.ref,tc.answers,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision,p.department,p.result,p.authority,p.reference,p.decided,p.review_id FROM work_events w LEFT JOIN task_context tc ON tc.event=w.id LEFT JOIN approval_details p ON p.event_id=w.id LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
   const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>{
     const recipient=org.context(a),target={owner_id:a.id,stage:"monitoring"};
     return recipient.permits(role==="analyst"?"review":"tasks",target) &&
@@ -79,7 +80,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     const promises=contract?allocate(events,l.paid||0):[];
     const open=promises.filter(p=>p.left);
     const available=Math.max(0,(l?.overdue||0)-open.reduce((n,p)=>n+p.left,0));
-    const needs=contract && l.dpd>=4 && l.dpd<30 && !contact && !open.length && status==="normal";
+    const needs=contract && l.dpd>=4 && l.dpd<30 && (!contact||tracker.follow[contact.category]) && !open.length && status==="normal";
     // Сопровождение передано, но первый контакт остаётся за действующим менеджером сделки.
     let caller=row.owner_id;
     if(needs&&assigned&&row.deal_id){
@@ -133,7 +134,14 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       check(/^[\w-]{16,64}$/.test(f.token||""),"Обновите страницу.");
       if(get("SELECT id FROM work_events WHERE actor=? AND token=?",u.actorId,f.token)){db.exec("COMMIT");return;}
       const l=type==="contract"?ledger.read(row,undefined,true):null;
-      const s=state(u,type,row,l),kind=f.kind,note=(f.note||"").trim();
+      const s=state(u,type,row,l);
+      if(f.kind==="outcome"){
+        check(type==="contract"&&f.result,"Выберите результат.");
+        f.kind=f.result==="promise"?"promise":"contact";
+      }
+      const kind=f.kind;
+      if(type!=="deal"&&f.result)check(["contact","promise","complete"].includes(kind),"Неверный тип результата.");
+      const note=type!=="deal"&&f.result?tracker.outcome(f,s):(f.note||"").trim();
       check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
       check(s.actions.includes(kind),"Действие недоступно.",403);
       check(note.length<=1000 && (note||kind==="promise"||kind==="assign"&&s.start||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
@@ -142,7 +150,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
         owner=Number(f.owner);
         check(recipients(u,type,row).some(a=>a.id===owner),"Сотрудник недоступен для этой задачи. Обновите карточку.",403);
       }
-      if((kind==="task"&&f.due)||kind==="promise")deadline=due(f.due);
+      if((kind==="task"&&f.due)||kind==="promise"||type!=="deal"&&tracker.follow[f.result])deadline=due(f.due);
       if(kind==="promise"){amount=cents(f.amount);check(amount<=s.available,"С учётом других обещаний доступно "+money(s.available)+".");}
       if(kind==="complete"||(["contact","promise"].includes(kind)&&Number(f.prior))){
         check(s.jobs.some(j=>j.id===Number(f.prior) && (u.full||j.owner===u.id)),"Поручение уже закрыто или недоступно.",409);
@@ -185,6 +193,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       }
       const inserted=db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,kind==="return"&&!note?"Просрочка погашена":note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
+      if(type!=="deal")tracker.after(db,u,type,row,f,s,inserted.lastInsertRowid);
       if(details)db.prepare("INSERT INTO approval_details VALUES(?,?,?,?,?,?,?)").run(inserted.lastInsertRowid,...details.values);
       if(kind==="review"||kind==="clarify"){
         db.prepare("INSERT INTO review_details VALUES(?,?,?,?,?)").run(inserted.lastInsertRowid,
@@ -196,8 +205,8 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   }
   function queue(u,rows,clientAccess){
     const list=[];
-    function add(label,href,text,assignee,deadline,kind){
-      list.push({label,href,text,assignee_id:assignee,due:deadline,kind});
+    function add(label,href,text,assignee,deadline,kind,job){
+      list.push({label,href,text,assignee_id:assignee,due:deadline,kind,job});
     }
     for(const c of rows){
       const l=ledger.read(c,undefined,true),s=state(u,"contract",c,l);
@@ -211,15 +220,15 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА · "+money(l.overdue):"Ожидает приёма в СПА",s.route.owner);
       else if(s.status==="accepted")item(l.overdue?"В работе СПА · "+money(l.overdue):"Подтвердить возврат");
       else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
-      else if(s.needs)item("Связаться с клиентом · "+money(l.overdue),s.caller);
+      else if(s.needs)add(label,href,(tracker.follow[s.contact?.category]||"Связаться с клиентом")+" · "+money(l.overdue),s.caller,s.contact?.due,"debt","call-"+c.id);
       if(l.overdue)for(const p of s.open)item("Проверить обещание · "+money(p.left),c.owner_id,p.due,"promise");
-      for(const j of s.jobs)item(j.note,j.owner,j.due,"task");
+      for(const j of s.jobs)add(label,href,j.note,j.owner,j.due,"task","job-"+j.id);
     }
     for(const t of all("SELECT w.*,c.name FROM work_events w JOIN clients c ON c.id=w.client_id WHERE kind='task' AND NOT EXISTS(SELECT 1 FROM work_events r WHERE r.prior=w.id)")){
-      if(clientAccess(u,{id:t.client_id}))add(t.name,"/clients/"+t.client_id+"#work",t.note,t.owner,t.due,"task");
+      if(clientAccess(u,{id:t.client_id}))add(t.name,"/clients/"+t.client_id+"#work",t.note,t.owner,t.due,"task","job-"+t.id);
     }
     for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','approval','decision','contract') AND archived_at IS NULL AND outcome IS NULL")){
-      if(!u.visible(d)||contracts.byDeal(d.id))continue;
+      if(!u.visible(d)||contracts.byDeal(d.id)||get("SELECT 1 FROM sale_pauses p JOIN tasks t ON p.task=t.id WHERE t.deal_id=? AND t.done_at IS NULL",d.id))continue;
       const e=history("deal",d.id)[0];
       if(d.stage==="contract"){
         if(e?.kind==="approved"||e?.kind==="handoff")
@@ -248,15 +257,15 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     });
   }
   function completed(u){
-    const records=all(`SELECT t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
+    const records=all(`SELECT tc.category,tc.ref,t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
         r.note AS result,r.at AS done_at,r.kind,r.amount,r.due,r.employee,b.name AS author,
         t.client_id,t.contract_id,c.name,k.number,k.owner_id
-      FROM work_events t JOIN work_events r ON r.prior=t.id
+      FROM work_events t JOIN work_events r ON r.prior=t.id LEFT JOIN task_context tc ON tc.event=t.id
       JOIN users a ON a.id=t.owner JOIN users b ON b.id=r.employee
       LEFT JOIN contracts k ON k.id=t.contract_id JOIN clients c ON c.id=COALESCE(t.client_id,k.client_id)
       WHERE t.kind='task' AND r.kind IN ('complete','contact','promise') ORDER BY r.at DESC`);
     return records.filter(t=>t.client_id?clientVisible(u,{id:t.client_id}):contracts.visible(u,{id:t.contract_id,owner_id:t.owner_id})).map(t=>({
-      ...t,href:t.client_id?"/clients/"+t.client_id+"#work":"/contracts/"+t.contract_id+"#work",
+      ...t,group:t.category==="kpa"?"kpa":"other",text:t.ref?"КПА "+t.ref+" · "+t.text:t.text,href:t.client_id?"/clients/"+t.client_id+"#work":"/contracts/"+t.contract_id+"#work",
       label:t.name+(t.number?" · № "+t.number:""),
       result:t.kind==="promise"?"Обещание "+money(t.amount)+" до "+date(t.due)+(t.result?" · "+t.result:""):t.result
     }));
@@ -264,7 +273,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   function model(u,type,row){
     const s=state(u,type,row,type==="contract"?ledger.read(row,undefined,true):null);
     const role=s.actions.some(k=>k==="request"||k==="route")?"analyst":s.actions.includes("refer")?"spa":s.actions.includes("assign")?"monitor":null;
-    return {...s,taskPeople:s.actions.includes("task")?recipients(u,type,row):[],employee:u.id,openJobs:s.jobs,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
+    return {...s,kpa:type==="client"&&u.permits("kpa"),taskPeople:s.actions.includes("task")?recipients(u,type,row):[],employee:u.id,openJobs:s.jobs,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
   }
   function requested(u,d){
     if(!d||!u.hasRole("analyst")||!u.permits("review")||!UW.stages.includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;

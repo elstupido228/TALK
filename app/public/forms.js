@@ -31,6 +31,19 @@
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
 
   function init(root) {
+    root.querySelectorAll("[data-outcome]").forEach(select=>{
+      function sync(){
+        const k=select.value;
+        for(const label of select.form.querySelectorAll("[data-when]")){
+          label.hidden=!label.dataset.when.split(" ").includes(k);
+          for(const input of label.querySelectorAll("input,select"))input.disabled=label.hidden;
+        }
+        const next=select.form.querySelector("[data-next]");
+        if(next)next.textContent=({promise:"Дата оплаты",docs:"Проверить получение документов",review:"Срок проверки"})[k]||"Следующий контакт";
+      }
+      select.addEventListener("change",sync);
+      queueMicrotask(sync);
+    });
     const settings = root.querySelector(".ra-settings");
     if (settings) {
       const update = () => {

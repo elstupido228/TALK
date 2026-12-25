@@ -9,7 +9,7 @@ const { fmt, status: taskStatus } = require("./tasks");
 const sum = (ds) => ds.reduce((s, d) => s + (d.amount_mln || 0), 0);
 const days = (t) => Math.max(0, Math.floor((Date.now() - t) / 86400000));
 const ago = (t) => { const n = days(t); return n === 0 ? "сегодня" : `${n} ${plural(n, "день", "дня", "дней")} назад`; };
-const stageName = (d) => (d.signed ? `Подписан ${d.signed} · №${d.contractNumber}` : statusOf(d) === "archived" ? "Архив" : statusOf(d) === "refused" ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
+const stageName = (d) => (d.paused ? "Отложено · "+STAGES.find(s=>s.id===d.stage)?.title : d.signed ? `Подписан ${d.signed} · №${d.contractNumber}` : statusOf(d) === "archived" ? "Архив" : statusOf(d) === "refused" ? "Отказ" : STAGES.find((s) => s.id === d.stage)?.title || d.stage);
 
 // Переключатель «Канбан / Список» и условия отбора. view: board | list; users — для выбора ответственного
 function filterBar(view, f, users, total, shown) {
