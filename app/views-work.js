@@ -402,6 +402,7 @@ ${d.comment ? `<p class="comment" title="${esc(d.comment)}"><span class="muted s
 <div class="deal-grid">
 <div class="deal-main">
   ${m.pause?"":require("./views-review").panel(m.work,{...d,signed:!!m.sale},sign)}
+  ${managed&&ed&&!d.outcome&&d.stage==="application"?require("./boards").selector(d,m.phase):""}
   ${dealParameters(d,managed)}
   <section class="panel wide">
     <h2>Стадия: ${esc(st.title)}${st.status === "working" ? "" : ` <span class="badge muted">${STATUS[st.status]}</span>`}</h2>

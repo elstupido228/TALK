@@ -1,3 +1,4 @@
+const plan=require("./review-plan");
 const approval=require("./approval");
 const UW=require("./underwriting");
 const {today}=require("./tasks");
@@ -39,7 +40,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   CREATE INDEX IF NOT EXISTS work_by_contract ON work_events(contract_id,id);
   CREATE INDEX IF NOT EXISTS work_by_client ON work_events(client_id,id);
   CREATE INDEX IF NOT EXISTS work_by_deal ON work_events(deal_id,id);`);
-  approval.init(db);
+  approval.init(db);plan.init(db);
   const tracker=require("./tracker");tracker.start(db);
   const all=(sql,...p)=>db.prepare(sql).all(...p);
   const get=(sql,...p)=>db.prepare(sql).get(...p);
@@ -67,6 +68,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   });
   function state(u,type,row,l){
     const events=history(type,row.id);
+    const services=type==="deal"?plan.read(db,events):[];
     const route=events.find(e=>["refer","accept","return","cancelReferral"].includes(e.kind));
     const status=route?.kind==="refer"&&l?.dpd>=30?"pending":route?.kind==="accept"?"accepted":"normal";
     const contract=type==="contract";
@@ -94,7 +96,12 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       if(!row.archived_at&&!row.outcome&&!contracts.byDeal(row.id)&&(UW.stages.includes(row.stage)||row.stage==="contract")){
         const last=events[0],editable=u.permits("edit",row);
         const current=approval.options(u,row,events);
-        if(current)actions.push(...current);
+        if(current&&approval.active(last)&&services.length){
+          const pending=services.filter(r=>!r.done);
+          if(pending.some(r=>u.full||r.reviewer===u.id&&u.hasRole("analyst")&&u.permits("review")))actions.push("opinion");
+          if(!pending.length&&current.includes("ready"))actions.push("ready");
+          if(current.includes("revise"))actions.push("revise");
+        }else if(current)actions.push(...current);
         else if(editable){
           if(UW.blocked(last)){
             if(last.kind==="clarify")actions.push("reply");
@@ -126,7 +133,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
     const monitors=actions.includes("return")?people("monitor").filter(a=>a.id!==row.owner_id):[];
     const recipient=monitors.find(a=>a.id===route?.previous_owner)?.name;
-    return {monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
+    return {services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -146,6 +153,8 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       check(s.actions.includes(kind),"Действие недоступно.",403);
       check(note.length<=1000 && (note||kind==="promise"||kind==="assign"&&s.start||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
+      if(type==="deal"&&["request","clarify","route"].includes(kind)&&f.due)deadline=due(f.due);
+      if(kind==="opinion"&&s.services.length)check(s.services.some(r=>!r.done&&r.department===f.department&&(u.full||r.reviewer===u.id)),"Проверьте назначение службы.",403);
       if(kind==="task"&&f.owner&&Number(f.owner)!==u.id){
         owner=Number(f.owner);
         check(recipients(u,type,row).some(a=>a.id===owner),"Сотрудник недоступен для этой задачи. Обновите карточку.",403);
@@ -194,6 +203,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       const inserted=db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,kind==="return"&&!note?"Просрочка погашена":note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
       if(type!=="deal")tracker.after(db,u,type,row,f,s,inserted.lastInsertRowid);
+      if(kind==="route")plan.assign(db,details.values[5],f,people("analyst"));
       if(details)db.prepare("INSERT INTO approval_details VALUES(?,?,?,?,?,?,?)").run(inserted.lastInsertRowid,...details.values);
       if(kind==="review"||kind==="clarify"){
         db.prepare("INSERT INTO review_details VALUES(?,?,?,?,?)").run(inserted.lastInsertRowid,
@@ -229,20 +239,25 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     }
     for(const d of all("SELECT * FROM deals WHERE stage IN ('assessment','approval','decision','contract') AND archived_at IS NULL AND outcome IS NULL")){
       if(!u.visible(d)||contracts.byDeal(d.id)||get("SELECT 1 FROM sale_pauses p JOIN tasks t ON p.task=t.id WHERE t.deal_id=? AND t.done_at IS NULL",d.id))continue;
-      const e=history("deal",d.id)[0];
+      const events=history("deal",d.id),e=events[0],deadline=plan.deadline(events);
       if(d.stage==="contract"){
         if(e?.kind==="approved"||e?.kind==="handoff")
           add(d.title,"/deals/"+d.id+"#work",e.kind==="approved"?"Подготовить договор":"Проверить подписание",d.owner_id,null,"contract");
         continue;
       }
-      if(approval.active(e))add(d.title,"/deals/"+d.id+"#work","Собрать заключения служб",e.owner,null,"approval");
+      if(approval.active(e)){
+        const services=plan.read(db,events),pending=services.filter(r=>!r.done);
+        if(pending.length){
+          for(const r of pending)add(d.title,"/deals/"+d.id+"#work","Заключение · "+r.department,r.reviewer,deadline,"approval");
+        }else add(d.title,"/deals/"+d.id+"#work",services.length?"Передать к решению":"Собрать заключения служб",e.owner,deadline,"approval");
+      }
       else if(e?.kind==="ready")add(d.title,"/deals/"+d.id+"#work","Зарегистрировать решение",d.owner_id,null,"decision");
       else if(e?.kind==="revise")add(d.title,"/deals/"+d.id+"#work","Доработать заявку",d.owner_id,null,"review");
-      else if(UW.pending(e)||(!e&&u.hasRole("analyst")&&u.permits("review",d)))add(d.title,"/deals/"+d.id+"#work","Подготовить заключение",e?.owner||d.owner_id,null,"review");
+      else if(UW.pending(e)||(!e&&u.hasRole("analyst")&&u.permits("review",d)))add(d.title,"/deals/"+d.id+"#work",e?.kind==="reply"?"Проверить ответ менеджера":"Подготовить заключение",e?.owner||d.owner_id,deadline,"review");
       else if(e?.kind==="clarify"||e?.kind==="review"){
         const standalone=e.kind==="review"&&!e.prior&&e.employee===d.owner_id;
         if(standalone&&!u.permits("transfer",d))continue;
-        add(d.title,"/deals/"+d.id+(standalone?"#responsible":"#work"),standalone?"Назначить менеджера":e.kind==="review"?"Рассмотреть заключение":"Ответить на уточнение",standalone?null:d.owner_id,null,"review");
+        add(d.title,"/deals/"+d.id+(standalone?"#responsible":"#work"),standalone?"Назначить менеджера":e.kind==="review"?"Рассмотреть заключение":"Ответить на уточнение",standalone?null:d.owner_id,deadline,"review");
       }
     }
     return list.sort((a,b)=>(a.due||"").localeCompare(b.due||""));
@@ -273,11 +288,12 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   function model(u,type,row){
     const s=state(u,type,row,type==="contract"?ledger.read(row,undefined,true):null);
     const role=s.actions.some(k=>k==="request"||k==="route")?"analyst":s.actions.includes("refer")?"spa":s.actions.includes("assign")?"monitor":null;
-    return {...s,kpa:type==="client"&&u.permits("kpa"),taskPeople:s.actions.includes("task")?recipients(u,type,row):[],employee:u.id,openJobs:s.jobs,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
+    return {...s,full:u.full,kpa:type==="client"&&u.permits("kpa"),taskPeople:s.actions.includes("task")?recipients(u,type,row):[],employee:u.id,openJobs:s.jobs,jobs:s.jobs.filter(j=>u.full||j.owner===u.id),type,id:row.id,people:role?people(role).filter(a=>role!=="monitor"||a.id!==row.owner_id):[]};
   }
   function requested(u,d){
     if(!d||!u.hasRole("analyst")||!u.permits("review")||!UW.stages.includes(d.stage)||d.outcome||d.archived_at||contracts.byDeal(d.id))return false;
-    const event=history("deal",d.id)[0];
+    const events=history("deal",d.id),event=events[0];
+    if(approval.active(event)&&d.stage==="approval"&&plan.read(db,events).some(r=>!r.done&&r.reviewer===u.id))return true;
     return UW.pending(event) && event.owner===u.id||approval.permissions([event],u,d);
   }
   const outstanding=id=>{

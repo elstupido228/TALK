@@ -25,7 +25,7 @@ function event(e,s){
     ${e.authority?`<p>${esc(e.authority)} · ${esc(e.reference)} от ${e.decided.split("-").reverse().join(".")}</p>`:""}
     ${e.note?`<p>${esc(e.note)}</p>`:""}
     ${e.conditions?`<p><b>Условия</b> · ${esc(e.conditions)}</p>`:""}
-    <span class="muted">${esc(e.name||"Сотрудник")}${e.owner!==e.employee&&e.recipient?" → "+esc(e.recipient):""} · ${stamp(e.at)}</span>
+    <span class="muted">${esc(e.name||"Сотрудник")}${e.owner!==e.employee&&e.recipient?" → "+esc(e.recipient):""} · ${stamp(e.at)}${e.due?" · до "+e.due.split("-").reverse().join("."):""}</span>
     ${facts?`<details><summary>Материалы на момент ответа</summary>
       <p>${esc(facts.asset||"Предмет не указан")} · ${facts.amount?mln(facts.amount):"Сумма не указана"}${facts.inn?" · ИНН "+esc(facts.inn):""}</p>
       ${[["Срок, мес.",facts.months],["Аванс, %",facts.advance],["Поставка",facts.delivery],["Стоимость, млн ₽",facts.cost],["Работы",facts.scope],["Фондирование, %",facts.rate],["Маржа, %",facts.margin],["Поручитель",facts.guarantor],["ИНН поручителя",facts.guarantorInn],["Согласование",facts.approval],["Примечание",facts.comment]].filter(([,v])=>v!=null&&v!=="").map(([key,v])=>`<p>${key} · ${esc(String(v))}</p>`).join("")}
@@ -52,8 +52,12 @@ function panel(s,d,sign=""){
     const content=`<form class="ct-form" method="post" action="/deals/${d.id}/work" data-draft data-snapshot="uw-${s.employee}-${k}-${last?.id||0}">
       ${hidden("kind",k)}${hidden("token",randomUUID())}${hidden("last",last?.id||0)}${hidden("version",0)}${hidden("revision",s.revision)}
       ${select}
-      ${k==="opinion"?`<label>Служба<input name="department" maxlength="100" required placeholder="Название службы"></label>
-      <label>Результат<select name="result" required><option value="">Выберите результат</option>${Object.entries(flow.results).map(([v,title])=>`<option value="${v}">${title}</option>`).join("")}</select></label>`:""}
+      ${["request","route","clarify"].includes(k)?`<label>Срок ответа, если установлен<input type="date" name="due" min="${today()}"></label>`:""}
+      ${k==="route"?`<details><summary>Назначить заключения служб</summary>
+        <p>Выберите, кто зарегистрирует результат каждой нужной службы. Для передачи к решению потребуются все выбранные заключения.</p>
+        ${Object.entries(require("./review-plan").services).map(([key,name])=>`<label>${name}<select name="${key}"><option value="">Не требуется</option>${s.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`).join("")}</details>`:""}
+      ${k==="opinion"&&s.services.length?`<label>Служба<select name="department" required>${s.services.filter(r=>!r.done&&(s.full||r.reviewer===s.employee)).map(r=>`<option>${esc(r.department)}</option>`).join("")}</select></label>`:k==="opinion"?`<label>Служба<input name="department" maxlength="100" required placeholder="Название службы"></label>`:""}
+      ${k==="opinion"?`<label>Результат<select name="result" required><option value="">Выберите результат</option>${Object.entries(flow.results).map(([v,title])=>`<option value="${v}">${title}</option>`).join("")}</select></label>`:""}
       ${["approved","denied"].includes(k)?`<label>Кто принял решение<input name="authority" maxlength="120" required></label>
         <label>Основание<input name="reference" maxlength="150" placeholder="Например, протокол № 12" required></label>
         <label>Дата решения<input type="date" name="decided" max="${today()}" required></label>`:""}
@@ -62,7 +66,7 @@ function panel(s,d,sign=""){
       ${hints[k]?`<label>${hints[k]}<textarea name="note" rows="3" maxlength="1000" ${["request","opinion","approved"].includes(k)?"":"required"}></textarea></label>`:""}
       <button class="btn${["withdraw","ack","revise"].includes(k)?"":k==="denied"?" danger":" primary"}" ${k==="denied"?'data-confirm="Закрыть сделку с отказом по зарегистрированному решению?"':""} data-busy-text="Сохраняю…">${submit[k]||labels[k]}</button>
     </form>`;
-    return ["ack","ready","handoff"].includes(k)||k==="route"&&s.people.length===1?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
+    return ["ack","ready","handoff"].includes(k)?content:`<details><summary>${labels[k]}</summary>${content}</details>`;
   }
   const reviewing=actions.includes("review");
   const title=flow.active(last)?"Согласование служб":last?.kind==="ready"?"Решение по заявке":last?.kind==="approved"?"Подготовка договора":last?.kind==="handoff"?(d.outcome?"История договора":d.signed?"Договор подписан":"На подписании"):last?.kind==="revise"?"Заявка на доработке":pending(last)?(reviewing?"Рассмотрение заявки":"На рассмотрении"):last?.kind==="clarify"?"Нужно уточнение":"Заключение по заявке";
@@ -73,6 +77,7 @@ function panel(s,d,sign=""){
   const summary=opinions.map(e=>`<div class="approval-result"><b>${esc(e.department)}</b> · ${flow.results[e.result]}${e.note?`<p>${esc(e.note)}</p>`:""}</div>`).join("");
   return `<section class="panel wide svc uw" id="work"><h2>${title}</h2>
     ${last?.kind==="ready"?'<p>Укажите уже принятое решение уполномоченного органа и его основание.</p>':""}
+    ${s.services.length?`<p>Заключения · ${s.services.filter(r=>r.done).length} из ${s.services.length}</p>${s.services.filter(r=>!r.done).map(r=>`<p>${esc(r.department)} · ожидаем ответ · ${esc(r.name)}</p>`).join("")}`:""}
     ${!last&&actions.includes("request")?'<p>Запросите заключение андеррайтера, чтобы передать заявку на согласование служб.</p>':""}
     ${recent.filter(e=>e.kind!=="opinion").map(e=>event(e,s)).join("")}
     ${actions.includes("handoff")?`<p><b>${esc(d.asset)}</b> · ${d.amount_mln?Number(d.amount_mln).toLocaleString("ru-RU")+" млн ₽":"Сумма не указана"}</p><p>После отметки договор появится в задачах на подписание.</p>`:""}

@@ -19,13 +19,14 @@ function filterBar(view, f, users, total, shown) {
   return `<div class="viewbar"><nav class="seg-links" aria-label="Вид"><a href="/deals${keep(f)+(f.status==="active"?(keep(f)?"&amp;":"?")+"status=active":"")}"${view === "board" ? ' aria-current="page"' : ""}>Канбан</a><a href="/deals/list${qs(f)}"${view === "list" ? ' aria-current="page"' : ""}>Список</a></nav>
 <form class="filters-row" method="get" action="${view === "list" ? "/deals/list" : "/deals"}" role="search">
   <label class="f">Поиск<input name="q" value="${esc(f.q)}" placeholder="Клиент, ИНН, № сделки"></label>
+  ${f.board?`<input type="hidden" name="board" value="${esc(f.board)}"><input type="hidden" name="focus" value="${esc(f.focus)}">`:""}
   ${sel("owner", "Ответственный", owners, f.owner)}
   ${view==="board"?`<input type="hidden" name="status" value="${esc(f.status)}">${f.set?`<input type="hidden" name="set" value="${esc(f.set)}">`:""}`:""}
   ${view === "board" && f.stage ? `<input type="hidden" name="stage" value="${esc(f.stage)}"><span>${esc(STAGES.find(s=>s.id===f.stage).title)}</span>`:""}
   ${view === "list" ? sel("status", "Состояние", Object.entries(STATUSES), f.status) + sel("stage", "Стадия", [["", "Все стадии"], ...STAGES.map((s) => [s.id, s.title])], f.stage) : ""}
   ${view === "list" ? `<input type="hidden" name="sort" value="${esc(f.sort)}"><input type="hidden" name="dir" value="${esc(f.dir)}">${f.set ? `<input type="hidden" name="set" value="${esc(f.set)}">` : ""}` : ""}
   <button type="submit">Показать</button>
-  ${f.q || f.owner || f.stage || f.set || (view === "list" && f.status !== "active") ? `<a class="btn" href="${view === "list" ? "/deals/list" : "/deals"}">Сбросить</a>` : ""}
+  ${f.q || f.owner || f.stage || f.set || (view === "list" && f.status !== "active") ? `<a class="btn" href="${view === "list" ? "/deals/list" : f.board?"/deals?board="+esc(f.board):"/deals"}">Сбросить</a>` : ""}
 </form>
 ${f.set && SETS[f.set] ? `<p class="set-caption" role="status">Показаны сделки: <b>${esc(SETS[f.set].title)}</b> — ${shown}. <a href="/deals/list${qs({ ...f, set: "" })}">Показать все</a></p>` : shown !== total ? `<p class="muted small">Показано ${shown} из ${total}.</p>` : ""}</div>`;
 }

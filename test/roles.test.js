@@ -564,12 +564,17 @@ test("Уточнение, документы, повторная отправк�
   assert.equal((await req("/files/"+file.id+"/delete",{})).code,403);
   const first=await revision();
   assert.equal((await post("clarify",1,{revision:first})).code,303);
+  assert.match((await req("/deals?focus=waiting")).text,/Ожидаю уточнение/);
+  assert.doesNotMatch((await req("/deals?focus=mine")).text,/Ожидаю уточнение/);
+  assert.equal((await req("/deals/5")).code,404);
   assert.equal((await req("/files/"+file.id)).code,403);
   await view(1);
   assert.match((await req("/")).text,/Ответить на уточнение/);
+  assert.match((await req("/deals?focus=mine")).text,/Ответить на уточнение/);
   assert.equal((await post("reply",2,{owner:manager})).code,303);
   assert.equal(one("SELECT owner FROM work_events WHERE id=3").owner,owner);
   await view(4);
+  assert.match((await req("/deals?focus=mine")).text,/Проверить ответ менеджера/);
   assert.equal((await req("/files/"+file.id)).code,200);
   db.prepare("UPDATE deals SET advance_pct=30 WHERE id=5").run();
   assert.equal((await post("review",3,{revision:first,recommendation:"support"})).code,409);
@@ -613,7 +618,7 @@ test("У заявки андеррайтера без запроса руков�
   assert.equal(one("select outcome from deals where id=3").outcome,null);
 });
 
-async function approvalFixture(t,finish=true){
+async function approvalFixture(t,finish=true,parallel=false){
   const {db,one,login}=await setup(t,true),req=await login();
   const view=assignment=>req("/roles",{op:"view",assignment});
   const owner=one("select employee from assignments where role='analyst'").employee;
@@ -629,7 +634,7 @@ async function approvalFixture(t,finish=true){
   await view(4);
   assert.equal((await step("review",{note:"Условия проверены",recommendation:"support"})).code,303);
   await view(1);
-  assert.equal((await step("route")).code,303);
+  assert.equal((await step("route",parallel?{legal:owner,risk:owner,due:"2099-01-02"}:{})).code,303);
   assert.equal(one("SELECT stage FROM deals WHERE id=5").stage,"approval");
   if(finish){
     await view(4);
@@ -638,6 +643,36 @@ async function approvalFixture(t,finish=true){
   }
   return {db,one,req,view,step};
 }
+test("Доска — одновременные заключения, срок и защита решения",async t=>{
+  const {req,view,step}=await approvalFixture(t,false,true);
+  assert.match((await req("/deals?focus=waiting")).text,/Заключения · 0 из 2/);
+  await view(4);
+  assert.match((await req("/deals?focus=mine")).text,/02.01.2099/);
+  assert.equal((await step("opinion",{department:"Финансы",result:"clear"})).code,403);
+  assert.equal((await step("opinion",{department:"Риски",result:"clear"})).code,303);
+  assert.equal((await step("ready")).code,403);
+  assert.match((await req("/deals")).text,/Заключения · 1 из 2/);
+  assert.equal((await step("opinion",{department:"Юридическая служба",result:"clear"})).code,303);
+  assert.equal((await step("ready")).code,303);
+  await view(1);
+  assert.match((await req("/deals?focus=mine")).text,/Зарегистрировать решение/);
+});
+test("Доски — этап КП, проверка версии, границы ролей",async t=>{
+  const {login}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  await view(9);
+  const phase=()=>req("/deals/1/phase",{phase:"offer",version:0});
+  assert.equal((await phase()).code,303);
+  assert.equal((await phase()).code,409);
+  assert.match((await req("/deals")).text,/id="offer" data-count="1"/);
+  await view(1);
+  assert.equal((await phase()).code,404);
+  assert.doesNotMatch((await req("/deals?board=spa")).text,/id="back" data-count/);
+  await view(5);
+  assert.match((await req("/deals")).text,/<h1>Сопровождение/);
+  await view(6);
+  assert.match((await req("/deals")).text,/<h1>Проблемные активы/);
+});
 test("Службы — права, замечания, повторы, отказ без продажи",async t=>{
   const {one,req,view,step}=await approvalFixture(t,false);
   assert.equal((await step("opinion",{department:"Служба",result:"clear"})).code,403);

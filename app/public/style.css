@@ -265,6 +265,32 @@ main.page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 40px; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 main.page:has(.board) { max-width: none; }
 .kcol { background: var(--gray-bg); border-radius: 12px; padding: 10px; min-height: 240px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; }
+.flow { min-width:0; font-size:1rem }
+.flow-tabs,.phase-picker { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; }
+.flow-tabs a,.flow summary,.phase-picker button,.phase-picker select { min-height:44px; font-size:1rem; }
+.flow-tabs a,.flow summary { display:inline-flex; align-items:center; cursor:pointer }
+.flow summary::before { content:"＋"; margin-right:6px }
+.flow details[open]>summary::before { content:"−" }
+.flow-tabs { border-bottom:1px solid var(--line) }
+.flow-tabs a { text-decoration:none; color:var(--text); border-bottom:3px solid transparent }
+.flow-tabs a[aria-current] { border-color:var(--accent); color:var(--accent); font-weight:600 }
+.flow-tabs a:hover { text-decoration:underline }
+.flow-board { margin-top:8px; grid-auto-columns:minmax(268px,340px); overflow-wrap:anywhere; }
+.flow-empty { display:inline-flex; align-items:center; gap:8px; min-height:44px; cursor:pointer }
+.flow-empty input { width:20px; height:20px; accent-color:var(--accent) }
+.flow-empty:not(:has(:checked))+.flow-board [data-count="0"] { display:none }
+.flow-card { font-size: .9375rem; min-height:44px; }
+.flow-card strong { color:var(--accent); font-weight:500; }
+article.flow-card { cursor:default; }
+.flow-search,.flow-summary { margin:0 }
+.flow :focus-visible,.phase-picker :focus-visible { outline:3px solid var(--accent); outline-offset:-3px }
+.phase-picker { padding:12px; margin-bottom:12px; background:var(--card); border-radius:12px }
+@media(max-width:680px){
+ .flow-board { display:flex; flex-direction:column; overflow:visible }
+ .flow-board .kcol { min-height:0 }
+ .flow-tabs { gap:0 12px }
+ .flow-tabs a { font-size:.9375rem }
+}
 .kcol.over { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .kcol header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 2px 4px; }
 .kcol header h2 { margin: 0; font-size: 0.95rem; flex: 1 1 auto; }
