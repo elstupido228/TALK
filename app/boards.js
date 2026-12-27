@@ -10,8 +10,8 @@ const phases=Object.keys(sales).slice(0,5);
 const columns={
  sales,
  review:{new:"Поступили",check:"На оценке",wait:"У менеджера",answer:"Получен ответ",approval:"Заключения служб",done:"Результат передан"},
- service:{risk:"Сигналы",service:"Передача договора",payment:"Платежи",debt:"Работа с клиентом",promise:"Обещания",pending:"Передача в СПА"},
- spa:{pending:"Ожидают приёма",debt:"В работе",promise:"Обещания",back:"К возврату"}
+ service:{risk:"Сигналы",service:"Передача договора",payment:"Платежи",debt:"Работа с клиентом",promise:"Обещания",pending:"Передача в СПА",external:"На контроле СПА"},
+ spa:{pending:"Ожидают приёма",...require("./spa-progress").columns,promise:"Обещания",back:"К возврату"}
 };
 const names={sales:"Продажи",review:"Рассмотрение",service:"Сопровождение",spa:"Проблемные активы"};
 function boards(u){
@@ -86,8 +86,8 @@ function applications(u,b,ctx){
   }
   return items;
 }
-function servicing(u,b,{contracts,ledger,work}){
-  const rows=[];
+function servicing(u,b,{contracts,ledger,work,db}){
+  const rows=b==="service"?require("./spa-progress").waiting(db,u,work,ledger):[];
   const push=(t,col,at)=>rows.push({col,title:t.label,action:t.text,who:t.assignee_name,due:t.due,at,
     mine:t.assignee_id===u.id,waiting:t.assignee_id!==u.id,unit:b==="spa"?"СПА":"Сопровождение",
     href:t.run?"/tasks?group="+t.group+"&run="+t.job:t.href});
@@ -97,8 +97,9 @@ function servicing(u,b,{contracts,ledger,work}){
     if(b==="spa"?s.status==="normal":s.status==="accepted")continue;
     for(const t of u.inbox.filter(t=>t.href?.startsWith("/contracts/"+c.id+"#"))){
       const col=s.status==="pending"?"pending":s.status==="accepted"&&!l.overdue?"back":
-        t.kind==="promise"?"promise":t.kind==="service"?"service":t.kind==="payment"?"payment":"debt";
-      push(t,col,s.events[0]?.at);
+        t.kind==="promise"?"promise":s.status==="accepted"&&s.progress?s.progress.col:t.kind==="service"?"service":t.kind==="payment"?"payment":"debt";
+      push(t,col,s.status==="accepted"&&t.kind==="debt"?s.progress?.at||s.route.at:s.events[0]?.at);
+      if(s.progress&&t.kind==="debt"&&l.overdue)rows.at(-1).note=s.progress.label;
     }
   }
   return rows;

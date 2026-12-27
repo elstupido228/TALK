@@ -210,4 +210,15 @@
 
   addEventListener("beforeunload", (e) => { if (dirty.size && !leaving) { e.preventDefault(); e.returnValue = ""; } });
   init(document);
+  for (const select of document.querySelectorAll("[data-spa-step]")) {
+    const output = select.form.querySelector("[data-spa-next]");
+    function preview() {
+      const next = select.selectedOptions[0]?.dataset.next;
+      output.hidden = !next;
+      output.textContent = next ? "Следующая задача · " + next : "";
+    }
+    select.addEventListener("change", preview);
+    select.form.addEventListener("reset", () => queueMicrotask(preview));
+    preview();
+  }
 })();

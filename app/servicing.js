@@ -24,7 +24,8 @@ function allocate(events,paid){
     return {...e,left:Math.min(e.amount,Math.max(0,end-paid))};
   });
 }
-const titles={cancelReferral:"Направление в СПА снято автоматически",...approval.titles,reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
+const spa=require("./spa-progress");
+const titles={progress:"Результат СПА",cancelReferral:"Направление в СПА снято автоматически",...approval.titles,reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
 const subject={client:"client_id",contract:"contract_id",deal:"deal_id"};
 function servicing(db,contracts,ledger,org,deals,clientVisible){
   db.exec(`CREATE TABLE IF NOT EXISTS work_events(
@@ -120,6 +121,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       if(status==="pending"){
         if(u.full||u.id===route.owner && u.hasRole("spa") && u.permits("tasks"))actions.push("accept");
       }else{
+        if(status==="accepted"&&l.overdue&&l.version&&(u.full||u.id===row.owner_id&&u.hasRole("spa")&&canTask))actions.push("progress");
         if(status==="accepted" && l.version && !l.overdue && (u.full||u.hasRole("spa")&&canTask))actions.push("return");
         if(start&&canTask&&(u.full||u.hasRole("manager")&&u.permits("edit",target)))actions.push("assign");
         else if(status==="normal"&&l.dpd>=30&&canTask){
@@ -133,7 +135,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
     const monitors=actions.includes("return")?people("monitor").filter(a=>a.id!==row.owner_id):[];
     const recipient=monitors.find(a=>a.id===route?.previous_owner)?.name;
-    return {services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
+    return {progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -148,13 +150,14 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       }
       const kind=f.kind;
       if(type!=="deal"&&f.result)check(["contact","promise","complete"].includes(kind),"Неверный тип результата.");
-      const note=type!=="deal"&&f.result?tracker.outcome(f,s):(f.note||"").trim();
+      const note=kind==="progress"?spa.note(f):type!=="deal"&&f.result?tracker.outcome(f,s):(f.note||"").trim();
       check(String(s.events[0]?.id||0)===f.last && String(s.version)===f.version,"Данные изменились. Обновите карточку и сверьте результат.",409);
       check(s.actions.includes(kind),"Действие недоступно.",403);
       check(note.length<=1000 && (note||kind==="promise"||kind==="assign"&&s.start||["return","accept","ack","request","route","opinion","ready","approved","handoff"].includes(kind)),"Укажите результат или основание, до 1000 знаков.");
       let deadline=null,amount=null,prior=null,owner=u.id;
       if(type==="deal"&&["request","clarify","route"].includes(kind)&&f.due)deadline=due(f.due);
       if(kind==="opinion"&&s.services.length)check(s.services.some(r=>!r.done&&r.department===f.department&&(u.full||r.reviewer===u.id)),"Проверьте назначение службы.",403);
+      if(kind==="progress")deadline=due(f.due);
       if(kind==="task"&&f.owner&&Number(f.owner)!==u.id){
         owner=Number(f.owner);
         check(recipients(u,type,row).some(a=>a.id===owner),"Сотрудник недоступен для этой задачи. Обновите карточку.",403);
@@ -228,7 +231,10 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       else if(s.assigned&&s.status==="normal"&&l.next&&!l.overdue)
         add(label,"/contracts/"+c.id+"#payments","Проверить платёж · "+money(l.next.remaining),c.owner_id,l.next.due,"payment");
       if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА · "+money(l.overdue):"Ожидает приёма в СПА",s.route.owner);
-      else if(s.status==="accepted")item(l.overdue?"В работе СПА · "+money(l.overdue):"Подтвердить возврат");
+      else if(s.status==="accepted"){
+        if(!l.overdue)item("Подтвердить возврат");
+        else item((s.progress?.next||"Начать переговоры")+" · "+money(l.overdue),c.owner_id,s.progress?.due||null);
+      }
       else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
       else if(s.needs)add(label,href,(tracker.follow[s.contact?.category]||"Связаться с клиентом")+" · "+money(l.overdue),s.caller,s.contact?.due,"debt","call-"+c.id);
       if(l.overdue)for(const p of s.open)item("Проверить обещание · "+money(p.left),c.owner_id,p.due,"promise");

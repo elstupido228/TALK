@@ -370,6 +370,53 @@ test("Администратор назначает сотрудника, мен
   assert.equal((await worker("/api/ews/risk-map/1/restore",{})).code,403);
 });
 
+test("СПА — ход урегулирования, контроль без раскрытия, погашение и возврат",async t=>{
+  const {db,one,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const due=require("../app/tasks").today(),token=()=>require("node:crypto").randomUUID();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const owner=one("select employee from assignments where role='spa'").employee;
+  const post=(kind,extra={})=>req("/contracts/1/work",{kind,version:1,token:token(),
+    last:one("select max(id) n from work_events where contract_id=1").n||0,...extra});
+  await view(5);
+  assert.equal((await post("refer",{owner,note:"Просрочка"})).code,303);
+  await view(6);
+  const data={step:"proposal",due,note:"Внутреннее пояснение"};
+  assert.equal((await post("progress",data)).code,403);
+  assert.equal((await post("accept")).code,303);
+  assert.equal((await post("progress",{...data,step:"unknown"})).code,400);
+  assert.equal((await post("progress",{...data,due:"2020-01-01"})).code,400);
+  const id=token();
+  for(let i=0;i<2;i++)assert.equal((await post("progress",{...data,token:id})).code,303);
+  assert.equal(one("SELECT count(*) n FROM work_events WHERE kind='progress'").n,1);
+  assert.equal((await post("progress",{...data,last:0})).code,409);
+  assert.match((await req("/deals")).text,/id="restructure" data-count="1"/);
+  await view(5);
+  const watch=(await req("/deals?focus=waiting")).text;
+  assert.match(watch,/Предложена реструктуризация/);
+  assert.doesNotMatch(watch,/Внутреннее пояснение/);
+  assert.equal((await req("/contracts/1")).code,403);
+  await view(6);
+  assert.equal((await post("progress",{step:"sent",due})).code,303);
+  assert.match((await req("/deals")).text,/id="claim" data-count="1"/);
+  assert.equal((await post("progress",{step:"recovered",due})).code,303);
+  const tasks=(await req("/tasks")).text;
+  assert.match(tasks,/Сверить акт и остаток долга/);
+  assert.doesNotMatch(tasks,/Проверить ответ на претензию/);
+  assert.match((await req("/deals")).text,/id="recovery" data-count="1"/);
+  assert.equal((await post("return")).code,403);
+  await view("");
+  assert.equal((await req("/contracts/1/receipt",{amount:60000,date:due,version:1,token:token()})).code,303);
+  await view(6);
+  assert.equal((await post("progress",{...data,version:2})).code,403);
+  assert.match((await req("/deals")).text,/Подтвердить возврат/);
+  assert.equal((await post("return",{version:2})).code,303);
+  await view(5);
+  assert.doesNotMatch((await req("/deals?focus=waiting")).text,/Договор № ДЕМО-101/);
+  const page=(await req("/contracts/1")).text;
+  assert.match(page,/Договор возвращён из СПА/);
+  assert.match(page,/Имущество принято/);
+});
 test("Договоры — очередь, обещание, приём СПА, оплата и возврат",async t=>{
   const {db,one,login}=await setup(t,true),req=await login();
   require("../scripts/demo-contracts").demoContracts(db);

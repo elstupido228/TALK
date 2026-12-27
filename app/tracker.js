@@ -44,6 +44,7 @@ function start(db){
 }
 function after(db,u,type,row,f,s,id){
   const put=(key,category,ref="",answers=null)=>db.prepare("INSERT INTO task_context VALUES(?,?,?,?)").run(key,category,ref,answers);
+  if(f.kind==="progress")put(id,f.step);
   if(f.kind==="task"&&f.category==="kpa"){
     check(u.permits("kpa")&&type==="client","Нет полномочий КПА.",403);
     const ref=f.reference?.trim();

@@ -2,7 +2,7 @@ const {esc}=require("./http");
 const {titles,money,date}=require("./servicing");
 const {randomUUID}=require("node:crypto");
 const {today}=require("./tasks");
-const actions={task:"Поставить себе задачу",complete:"Завершить задачу",contact:"Записать контакт",promise:"Зафиксировать обещание",assign:"Передать в мониторинг",refer:"Направить в СПА",accept:"Принять в СПА",return:"Вернуть в сопровождение"};
+const actions={progress:"Записать результат СПА",task:"Поставить себе задачу",complete:"Завершить задачу",contact:"Записать контакт",promise:"Зафиксировать обещание",assign:"Передать в мониторинг",refer:"Направить в СПА",accept:"Принять в СПА",return:"Вернуть в сопровождение"};
 function panel(s){
   if(!s||(!s.actions.length&&!s.events.length&&!s.owner))return "";
   function form(k){
@@ -26,12 +26,14 @@ function panel(s){
       ${k==="promise"?`<label>Сумма обещания, ₽<input name="amount" value="${(s.available/100).toFixed(2)}" inputmode="decimal" required>
         <span class="muted">Без обещаний осталось ${money(s.available)}</span></label>`:""}
       ${["task","promise"].includes(k)?`<label>${k==="promise"?"Дата оплаты":"Срок, если нужен"}<input name="due" type="date" min="${today()}" ${k==="promise"?"required":""}></label>`:""}
-      ${structured?require("./tracker").resultFields(s,k==="outcome"):start||["accept","return"].includes(k)?"":`<label>${k==="task"?"Что сделать":send?"Основание передачи":k==="promise"?"Комментарий, если нужен":"Результат"}<textarea name="note" rows="2" maxlength="1000" ${k==="promise"?"":"required"}></textarea></label>`}
+      ${k==="progress"?require("./spa-progress").fields():structured?require("./tracker").resultFields(s,k==="outcome"):start||["accept","return"].includes(k)?"":`<label>${k==="task"?"Что сделать":send?"Основание передачи":k==="promise"?"Комментарий, если нужен":"Результат"}<textarea name="note" rows="2" maxlength="1000" ${k==="promise"?"":"required"}></textarea></label>`}
       <button class="btn primary">${label}</button></form>${direct?"":"</details>"}`;
   }
   return `<section class="panel wide svc" id="work"><h2>${s.type==="client"?"Задачи клиента":"Сопровождение"}</h2>
     ${s.owner?`<p>Ответственный · ${esc(s.owner)}${s.status==="pending"?" · ожидает приёма в СПА":s.status==="accepted"?" · в работе СПА":s.needs?" · нужно связаться с клиентом":""}</p>`:""}
     ${s.overdue?`<p><b>Долг ${money(s.overdue)}</b> · ${s.dpd} дн. просрочки</p>`:""}
+    ${s.status==="accepted"&&s.overdue?`<p><b>${s.progress?esc(s.progress.label):"Переговоры"}</b>${s.progress?`<br>${esc(s.progress.next)} · до ${date(s.progress.due)}`:""}</p>`:""}
+    ${s.route?.kind==="return"?"<p>Договор возвращён из СПА после погашения просрочки.</p>":""}
     ${s.events[0]?.kind==="cancelReferral"?`<p>Направление в СПА снято. ${esc(s.events[0].note)}.</p>`:""}
     ${s.assigned&&s.status==="normal"&&s.next&&!s.overdue?`<p>Ближайший платёж · ${date(s.next.due)} · <b>${money(s.next.remaining)}</b></p>`:""}
     ${s.actions.includes("return")&&!s.recipient?"<p>Прежний специалист недоступен. Для возврата нужен действующий специалист мониторинга.</p>":s.actions.includes("return")?`<p>Просрочка погашена. Договор снова будет сопровождать <b>${esc(s.recipient||"прежний ответственный")}</b>.</p>`:""}
@@ -51,7 +53,8 @@ function panel(s){
       return `<p><b>${esc(e.ref)}</b> · ${esc(e.recipient)} · до ${date(e.due)}<br>${esc(e.note)}<br>${response?"Итог · "+esc(response.note):"В работе"}</p>`;
     }).join("")}</details>`:""}
     ${s.openJobs.map(j=>`<p><b>${esc(j.recipient)}</b>${j.category==="kpa"?" · КПА "+esc(j.ref):""} · ${esc(j.note)} ${j.due?"до "+date(j.due):""}</p>`).join("")}
-    ${s.actions.includes("contact")?form("outcome"):""}${s.actions.map(form).join("")}
+    ${s.actions.includes("progress")?form("progress"):""}
+    ${s.actions.includes("contact")?form("outcome"):""}${s.actions.filter(k=>k!=="progress").map(form).join("")}
     ${s.type==="contract"&&s.events.length?`<details><summary>История сопровождения · ${s.events.length}</summary>`:""}
     ${s.events.map(e=>`<div class="svc-log"><b>${titles[e.kind]}</b> ${e.amount?money(e.amount):""} ${e.due?"до "+date(e.due):""} ${e.ref?"КПА "+esc(e.ref)+" · ":""}${esc(e.note)}${e.kind==="promise"&&!s.open.some(p=>p.id===e.id)?" · исполнено":""}
     <div class="muted">${esc(e.name||"Сотрудник")}${e.recipient&&e.owner!==e.employee?" → "+esc(e.recipient):""} · ${new Date(e.at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})}</div></div>`).join("")}${s.type==="contract"&&s.events.length?"</details>":""}</section>`;
