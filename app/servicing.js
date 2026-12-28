@@ -287,7 +287,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       LEFT JOIN contracts k ON k.id=t.contract_id JOIN clients c ON c.id=COALESCE(t.client_id,k.client_id)
       WHERE t.kind='task' AND r.kind IN ('complete','contact','promise') ORDER BY r.at DESC`);
     return records.filter(t=>t.client_id?clientVisible(u,{id:t.client_id}):contracts.visible(u,{id:t.contract_id,owner_id:t.owner_id})).map(t=>({
-      ...t,group:t.category==="kpa"?"kpa":"other",text:t.ref?"КПА "+t.ref+" · "+t.text:t.text,href:t.client_id?"/clients/"+t.client_id+"#work":"/contracts/"+t.contract_id+"#work",
+      ...t,group:t.category==="kpa"?"kpa":t.category==="campaign"?"sales":"other",text:t.ref?"КПА "+t.ref+" · "+t.text:t.text,href:t.client_id?"/clients/"+t.client_id+"#work":"/contracts/"+t.contract_id+"#work",
       label:t.name+(t.number?" · № "+t.number:""),
       result:t.kind==="promise"?"Обещание "+money(t.amount)+" до "+date(t.due)+(t.result?" · "+t.result:""):t.result
     }));

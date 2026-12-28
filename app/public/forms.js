@@ -31,6 +31,23 @@
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
 
   function init(root) {
+    for(const f of root.querySelectorAll("[data-batch]")){
+      const all=f.querySelector("[data-all]"), boxes=[...f.querySelectorAll(".batch-item input")],button=f.querySelector("button");
+      all.closest("label").hidden=false;
+      function count(){
+        const n=boxes.filter(b=>b.checked).length;
+        all.checked=n===boxes.length;
+        all.indeterminate=n>0&&!all.checked;
+        button.textContent="Поставить задачи · "+n;
+        button.disabled=!n;
+        button.dataset.confirm="Поставить задачи по выбранным клиентам ("+n+")?";
+      }
+      f.addEventListener("change",e=>{
+        if(e.target===all)for(const b of boxes)b.checked=all.checked;
+        if(!f.hasAttribute("aria-busy"))count();
+      });
+      count();
+    }
     root.querySelectorAll("[data-outcome]").forEach(select=>{
       function sync(){
         const k=select.value;

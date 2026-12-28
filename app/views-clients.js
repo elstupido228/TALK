@@ -41,7 +41,7 @@ function clientsPage(user, m) {
     title: "Клиенты",
     user,
     active: "clients",
-    body: `<h1>Клиенты</h1>
+    body: `<div class="head-row"><h1>Клиенты</h1>${m.campaign?`<a class="btn" href="${esc(m.campaign)}">Групповые задачи</a>`:""}</div>
 <p class="muted small">Клиент появляется вместе с первой сделкой: по ИНН (наименование — из DaData) или по введённому наименованию.</p>
 <form class="search-row" method="get" action="/clients" role="search"><label class="sr" for="cq">Поиск клиента</label><input id="cq" name="q" value="${esc(m.q)}" placeholder="Наименование, ИНН, контакт или телефон"><select aria-label="Коммерческий профиль" name="profile" class="profile-filter"><option value="">Все профили</option>${Object.entries(require("./commercial").labels).map(([key,title])=>`<option value="${key}" ${m.filter===key?"selected":""}>${title}</option>`).join("")}</select>${user.full||user.permits("transfer")||user.hasRole("manager")?`<select class="profile-filter" name="owner" aria-label="Закрепление"><option value="">Все клиенты</option>${user.full||user.permits("transfer")?`<option value="free" ${m.owner==="free"?"selected":""}>Без менеджера</option>`:""}${user.hasRole("manager")?`<option value="mine" ${m.owner==="mine"?"selected":""}>Мои клиенты</option>`:""}</select>`:""}<button type="submit">Найти</button>${m.q||m.filter||m.owner ? ' <a class="btn" href="/clients">Сбросить</a>' : ""}</form>
 ${rows ? `<div class="scroll"><table class="list-table commercial-list"><thead><tr><th>Клиент</th><th>ИНН</th><th>Контактное лицо</th><th>Телефон</th><th class="r">Сделок в работе</th><th class="r">Сумма в работе</th></tr></thead><tbody>${rows}</tbody></table></div>`

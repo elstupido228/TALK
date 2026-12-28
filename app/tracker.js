@@ -2,6 +2,7 @@ const {today,addDays}=require("./tasks");
 const {randomUUID}=require("node:crypto");
 const {esc}=require("./http");
 const outcomes={miss:"Не удалось связаться",promise:"Обещал оплатить",docs:"Запрошены документы",later:"Договорились о контакте",review:"Нужна дополнительная проверка",done:"Вопрос решён"};
+const campaignResults={interest:"Есть интерес",decline:"Нет интереса",later:outcomes.later,miss:outcomes.miss,done:outcomes.done};
 const follow={miss:"Повторить звонок",docs:"Проверить получение документов",later:"Связаться повторно",review:"Проверить результат"};
 const fields=[
   ["reason","Причина просрочки",4,["Задержка поступлений","Техническая ошибка","Спор по сумме","Иная причина","Не сообщает"]],
@@ -20,9 +21,11 @@ function validDate(v){
 }
 const applicable=(s,result)=>fields.filter(([k,,min])=>result!=="miss"&&s.dpd>=min&&!(k==="prospect"&&result==="promise"));
 function outcome(f,s){
-  check(Object.hasOwn(outcomes,f.result),"Выберите результат.");
+  const campaign=f.kind==="complete"&&s.jobs?.some(j=>j.id===Number(f.prior)&&j.category==="campaign");
+  const choices=campaign?campaignResults:outcomes;
+  check(Object.hasOwn(choices,f.result),"Выберите результат.");
   check(!(f.kind==="contact"&&s.overdue&&f.result==="done"),"При открытом долге укажите следующий шаг.");
-  const parts=[outcomes[f.result]];
+  const parts=[choices[f.result]];
   if(f.kind==="contact"||f.kind==="promise"){
     check((f.kind==="promise")===(f.result==="promise"),"Проверьте обещание.");
     for(const [k,label,,options] of applicable(s,f.result)){
@@ -58,9 +61,11 @@ function after(db,u,type,row,f,s,id){
   if(follow[f.result]&&!(f.kind==="contact"&&s.dpd>=4&&s.dpd<30&&s.status==="normal"&&!s.open.length)){
     const col=type==="contract"?"contract_id":"client_id";
     const original=s.jobs.find(j=>j.id===Number(f.prior));
-    const text=follow[f.result]+(original?" · "+original.note.split(" · ").at(-1):"");
+    const details=original?.category==="campaign"?JSON.parse(original.answers):null;
+    const text=follow[f.result]+(original?" · "+(details?.title||original.note.split(" · ").at(-1)):"");
     const next=db.prepare(`INSERT INTO work_events(${col},kind,note,due,actor,employee,owner,at,token)
       VALUES(?,'task',?,?,?,?,?,?,?)`).run(row.id,text,validDate(f.due),u.actorId,u.id,u.id,Date.now(),randomUUID());
+    if(original?.category==="campaign")put(next.lastInsertRowid,"campaign","",original.answers);
     if(original?.category==="kpa")put(next.lastInsertRowid,"kpa",original.ref);
   }
 }
@@ -68,7 +73,7 @@ function resultFields(s,contact){
   const previous={};
   if(contact)for(const e of [...s.events].reverse())if(e.episode===s.episode&&e.answers)
     Object.assign(previous,JSON.parse(e.answers));
-  const options=Object.entries(outcomes).filter(([k])=>(k!=="promise"||contact&&s.available)&&!(contact&&s.overdue&&k==="done"));
+  const options=Object.entries(s.campaign?campaignResults:outcomes).filter(([k])=>(k!=="promise"||contact&&s.available)&&!(contact&&s.overdue&&k==="done"));
   return `<label>Результат<select required name="result" data-outcome><option value="">Выберите итог</option>${options.map(([k,t])=>`<option value="${k}">${t}</option>`).join("")}</select></label>
   ${contact?fields.filter(([,,n])=>s.dpd>=n).map(([key,title,,values])=>`<label hidden data-when="${key==="prospect"?"docs later review done":"promise docs later review done"}">${title}<select name="${key}" disabled required><option value="">Выберите</option>${values.map(v=>`<option ${previous[key]===v?"selected":""}>${v}</option>`).join("")}</select></label>`).join(""):""}
   <label hidden data-when="promise">Сумма обещания, ₽<input name="amount" inputmode="decimal" disabled required value="${((s.available||0)/100).toFixed(2)}"></label>
@@ -148,6 +153,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
     for(const t of rows){
       if(t.deal_id&&t.canToggle)t.job="sale-"+t.id;
       const ctx=t.job?.startsWith("job-")&&one("SELECT * FROM task_context WHERE event=?",+t.job.slice(4));
+      if(ctx?.category==="campaign"){t.group="sales";t.campaign=true;}
       if(ctx?.category==="kpa"){t.group="kpa";t.text="КПА "+ctx.ref+" · "+t.text;}
       t.group??=t.deal_id||t.href?.startsWith("/deals/")?"sales":t.kind==="task"?"other":"debt";
       t.assignee_name??=names.get(t.assignee_id);
@@ -179,7 +185,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       ${risk?`<p>${esc(t.details)}</p>`:""}
       <form class="ct-form" method="post" action="${url}" data-draft data-snapshot="${u.id}-${t.job}-${hidden.last}">
       ${Object.entries(hidden).map(([k,v])=>`<input type="hidden" name="${k}" value="${esc(String(v))}">`).join("")}
-      ${resultFields(call?s:{},call).replace("Комментарий, если нужен",risk?"Вывод по сигналу":"Комментарий, если нужен")}
+      ${resultFields(call?s:{campaign:t.campaign},call).replace("Комментарий, если нужен",risk?"Вывод по сигналу":"Комментарий, если нужен")}
       <button class="btn primary" data-busy-text="Сохраняю…">Сохранить результат</button></form></aside>`;
   }
   function timeline(u,c){

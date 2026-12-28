@@ -319,19 +319,22 @@ function createApp(db, opts = {}) {
   }
 
   // Страницы для вошедших: [путь, право, рендер]
+  function selection(u,url){
+    const q=(url.searchParams.get("q")||"").trim(),filter=url.searchParams.get("profile")||"",owner=url.searchParams.get("owner")||"";
+    const list=clientsFor(u,q).map(c=>{
+      const cached=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
+      const key=commercial.decision(commercial.profile(profiles.latest(c),cached)).key;
+      return {...c,key,manager:ownership.current(c.id),deals:clientDeals(u,c)};
+    });
+    return {q,filter,owner,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
+      (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))};
+  }
+  const campaign=require("./campaigns"),campaigns=campaign.store(db,org,accessibleClient,selection);
   const PAGES = {
     "/contracts": ["pages.view",(u,url)=>contractView.registerPage(u,contracts.all(u),ledger,url.searchParams)],
     // Сохранена совместимость со старыми ссылками на главную.
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
-    "/clients": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim(); const filter=url.searchParams.get("profile")||"";
-      const owner=url.searchParams.get("owner")||"";
-      const list=clientsFor(u,q).map(c=>{
-        const cached=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
-        const key=commercial.decision(commercial.profile(profiles.latest(c),cached)).key;
-        return {...c,key,manager:ownership.current(c.id),deals:clientDeals(u,c)};
-      });
-      return VC.clientsPage(u,{q,filter,owner,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
-        (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))}); }],
+    "/clients": ["pages.view",(u,url)=>VC.clientsPage(u,{...selection(u,url),campaign:campaign.allowed(u)?"/campaigns"+campaign.query(url):null})],
     // канбан: поиск и ответственный (стадия — колонки, отказы — отдельным блоком); список — все условия и сортировка
     "/deals": ["pages.view", (u, url) => { const f = { ...DF.parseFilter(url), status: url.searchParams.has("status") ? DF.parseFilter(url).status : "all" }; const all = visibleDeals(u);
       if((u.demo||u.limited)&&boards.boards(u).length&&!["signed","refused","archived"].includes(f.status)&&f.set!=="contract")return boards.page(u,{url,db,work,ledger,contracts,all,f,rows:DF.filterDeals(all,f,u.id),users:editors(u),canEdit:can(u,"deals.edit")},W.newDealForm);
@@ -435,6 +438,20 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    if(p==="/campaigns"){
+      if(!user)return H.redirect(res,"/login?next=/campaigns");
+      if(!can(user,"pages.view")||!campaign.allowed(user))return forbidden();
+      if(req.method==="GET")return H.send(res,200,campaigns.page(user,url));
+      if(req.method!=="POST")return forbidden();
+      const f=await H.readForm(req);
+      try{
+        const batch=campaigns.launch(user,url,f);
+        return done(res,"/campaigns?batch="+batch+"#g-"+batch,"Задачи поставлены.");
+      }catch(e){
+        if(!e.status)throw e;
+        return H.send(res,e.status,campaigns.page(user,url,f,e.message));
+      }
+    }
     const pausePath=p.match(/^\/deals\/(\d+)\/pause$/);
     if((pausePath||p==="/tasks/signal")&&req.method==="POST"){
       if(!user)return forbidden();

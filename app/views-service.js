@@ -15,14 +15,16 @@ function panel(s){
     if(send&&!people.length)return "<p>Нет доступного исполнителя для передачи.</p>";
     const start=k==="assign"&&s.start;
     const direct=start||k==="accept"||k==="return";
-    const close=s.jobs.length&&["outcome","complete"].includes(k);
+    const jobs=s.jobs.filter(j=>j.category!=="campaign");
+    if(k==="complete"&&!jobs.length)return "";
+    const close=jobs.length&&["outcome","complete"].includes(k);
     return `${direct?"":`<details><summary>${label}</summary>`}
       <form class="ct-form" method="post" action="/${s.type}s/${s.id}/work" data-draft data-snapshot="${s.employee}-${k}">
       <input type="hidden" name="token" value="${randomUUID()}"><input type="hidden" name="version" value="${s.version}">
       <input type="hidden" name="kind" value="${k}"><input type="hidden" name="last" value="${s.events[0]?.id||0}">
       ${choose?`<label>Исполнитель<select name="owner"><option value="${s.employee}">Я</option>${s.taskPeople.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
       ${start&&s.people.length===1?`<p>Специалист мониторинга · <b>${esc(s.people[0].name)}</b></p><input type="hidden" name="owner" value="${s.people[0].id}">`:send?`<label>Получатель<select name="owner" required>${start?'<option value="">Выберите специалиста</option>':""}${people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`:""}
-      ${close?`<label>Завершить задачу<select name="prior" required>${k==="complete"?"":'<option value="0">Без закрытия задачи</option>'}${s.jobs.map(j=>`<option value="${j.id}">${esc(j.note)}</option>`).join("")}</select></label>`:""}
+      ${close?`<label>Завершить задачу<select name="prior" required>${k==="complete"?"":'<option value="0">Без закрытия задачи</option>'}${jobs.map(j=>`<option value="${j.id}">${esc(j.note)}</option>`).join("")}</select></label>`:""}
       ${k==="promise"?`<label>Сумма обещания, ₽<input name="amount" value="${(s.available/100).toFixed(2)}" inputmode="decimal" required>
         <span class="muted">Без обещаний осталось ${money(s.available)}</span></label>`:""}
       ${["task","promise"].includes(k)?`<label>${k==="promise"?"Дата оплаты":"Срок, если нужен"}<input name="due" type="date" min="${today()}" ${k==="promise"?"required":""}></label>`:""}
@@ -53,7 +55,7 @@ function panel(s){
       const response=s.events.find(r=>r.prior===e.id);
       return `<p><b>${esc(e.ref)}</b> · ${esc(e.recipient)} · до ${date(e.due)}<br>${esc(e.note)}<br>${response?"Итог · "+esc(response.note):"В работе"}</p>`;
     }).join("")}</details>`:""}
-    ${s.openJobs.map(j=>`<p><b>${esc(j.recipient)}</b>${j.category==="kpa"?" · КПА "+esc(j.ref):""} · ${esc(j.note)} ${j.due?"до "+date(j.due):""}</p>`).join("")}
+    ${s.openJobs.map(j=>`<p><b>${esc(j.recipient)}</b>${j.category==="kpa"?" · КПА "+esc(j.ref):""} · ${esc(j.note)} ${j.due?"до "+date(j.due):""}${j.category==="campaign"&&s.jobs.some(a=>a.id===j.id)&&s.actions.includes("complete")?`<br><a class="btn" href="/tasks?group=sales&amp;run=job-${j.id}#execute">Записать итог контакта</a>`:""}</p>`).join("")}
     ${s.actions.includes("progress")?form("progress"):""}
     ${s.actions.includes("contact")?form("outcome"):""}${s.actions.filter(k=>k!=="progress").map(form).join("")}
     ${s.type==="contract"&&s.events.length?`<details><summary>История сопровождения · ${s.events.length}</summary>`:""}
