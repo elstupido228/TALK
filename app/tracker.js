@@ -19,8 +19,13 @@ function validDate(v){
   check(/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v&&v>=today(),"Выберите дату не раньше сегодняшней.");
   return v;
 }
-const applicable=(s,result)=>fields.filter(([k,,min])=>result!=="miss"&&s.dpd>=min&&!(k==="prospect"&&result==="promise"));
+const activeFields=s=>fields.filter(([id,,min])=>{
+  const n=s.rules?.[id]??min;
+  return n>0&&s.dpd>=n;
+});
+const applicable=(s,result)=>activeFields(s).filter(([k])=>result!=="miss"&&!(k==="prospect"&&result==="promise"));
 function outcome(f,s){
+  if(f.rulesVersion!==undefined&&s.rules)check(String(s.rules.version)===f.rulesVersion,"Правила трекера изменились. Обновите страницу и сверьте ответ.",409);
   const campaign=f.kind==="complete"&&s.jobs?.some(j=>j.id===Number(f.prior)&&j.category==="campaign");
   const choices=campaign?campaignResults:outcomes;
   check(Object.hasOwn(choices,f.result),"Выберите результат.");
@@ -74,13 +79,15 @@ function resultFields(s,contact){
   if(contact)for(const e of [...s.events].reverse())if(e.episode===s.episode&&e.answers)
     Object.assign(previous,JSON.parse(e.answers));
   const options=Object.entries(s.campaign?campaignResults:outcomes).filter(([k])=>(k!=="promise"||contact&&s.available)&&!(contact&&s.overdue&&k==="done"));
-  return `<label>Результат<select required name="result" data-outcome><option value="">Выберите итог</option>${options.map(([k,t])=>`<option value="${k}">${t}</option>`).join("")}</select></label>
-  ${contact?fields.filter(([,,n])=>s.dpd>=n).map(([key,title,,values])=>`<label hidden data-when="${key==="prospect"?"docs later review done":"promise docs later review done"}">${title}<select name="${key}" disabled required><option value="">Выберите</option>${values.map(v=>`<option ${previous[key]===v?"selected":""}>${v}</option>`).join("")}</select></label>`).join(""):""}
+  const rules=s.rules||require("./tracker-rules").defaults();
+  const dates=require("./tracker-rules").dates(rules);
+  return `<input type="hidden" name="rulesVersion" value="${rules.version||0}"><label>Результат<select required name="result" data-outcome data-dates="${esc(JSON.stringify(dates))}"><option value="">Выберите итог</option>${options.map(([k,t])=>`<option value="${k}">${t}</option>`).join("")}</select></label>
+  ${contact?activeFields(s).map(([key,title,,values])=>`<label hidden data-when="${key==="prospect"?"docs later review done":"promise docs later review done"}">${title}<select name="${key}" disabled required><option value="">Выберите</option>${values.map(v=>`<option ${previous[key]===v?"selected":""}>${v}</option>`).join("")}</select></label>`).join(""):""}
   <label hidden data-when="promise">Сумма обещания, ₽<input name="amount" inputmode="decimal" disabled required value="${((s.available||0)/100).toFixed(2)}"></label>
   <label hidden data-when="miss docs later review promise"><span data-next>Следующий контакт</span><input type="date" name="due" disabled required min="${today()}" value="${addDays(today(),1)}"></label>
   <label>Комментарий, если нужен<textarea name="note" rows="2" maxlength="400"></textarea></label>`;
 }
-module.exports={start,after,outcome,follow,validDate,check,resultFields};
+module.exports={fields,start,after,outcome,follow,validDate,check,resultFields};
 
 const groups={sales:"Продажи",debt:"Сопровождение",risk:"Мониторинг",kpa:"КПА",other:"Поручения"};
 const day=d=>d?.split("-").reverse().join(".");
@@ -110,7 +117,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       if(!!t.done_at===done)return;
       if(f.result){
         check(done&&(!f.assignee||+f.assignee===t.assignee_id),"Исполнитель изменился.",409);
-        const note=outcome({...f,kind:"deal"},{});
+        const note=outcome({...f,kind:"deal"},{rules:u.trackerRules});
         deals.note(t.deal_id,u.id,"Итог · "+t.text+" · "+note);
         if(follow[f.result])tasks.add(t.deal_id,{text:follow[f.result],due:f.due,assignee_id:t.assignee_id},u.id);
       }
@@ -126,7 +133,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       try{info=ews.client("demo",d.client_code,{months:2},u);}catch(e){if([403,404].includes(e.status))continue;throw e;}
       const last=info.events.find(e=>e.date.slice(0,7)===info.as_of.slice(0,7));
       const zone=({red:"Красная зона",yellow:"Жёлтая зона"})[info.zone];
-      if(!zone&&!last)continue;
+      if(!require("./tracker-rules").triggered(u.trackerRules||require("./tracker-rules").defaults(),info.zone,last))continue;
       const ref=[d.client_id,info.as_of,info.zone,last?.type,last?.date].join("/");
       if(one("SELECT 1 FROM risk_checks WHERE ref=?",ref)||result.some(t=>t.ref===ref))continue;
       result.push({ref,job:"risk-"+d.id,kind:"risk",group:"risk",assignee_id:d.owner_id,client:d.client_id,
@@ -142,7 +149,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       check(t&&(u.full||u.id===t.assignee_id)&&u.permits("tasks",{owner_id:t.assignee_id,stage:"monitoring"}),"Сигнал недоступен или уже проверен.",409);
       const note=f.note?.trim();
       check(note&&note.length<=400,"Укажите вывод по сигналу.");
-      const result=outcome({...f,kind:"risk"},{});
+      const result=outcome({...f,kind:"risk"},{rules:u.trackerRules});
       db.prepare("INSERT INTO risk_checks VALUES(?,?,?,?,?,?)").run(t.ref,t.client,u.id,Date.now(),t.text,result);
       if(follow[f.result])db.prepare(`INSERT INTO work_events(client_id,kind,note,due,actor,employee,owner,at,token)
         VALUES(?,'task',?,?,?,?,?,?,?)`).run(t.client,follow[f.result]+" · "+t.text,f.due,u.actorId,u.id,u.id,Date.now(),randomUUID());
@@ -185,7 +192,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       ${risk?`<p>${esc(t.details)}</p>`:""}
       <form class="ct-form" method="post" action="${url}" data-draft data-snapshot="${u.id}-${t.job}-${hidden.last}">
       ${Object.entries(hidden).map(([k,v])=>`<input type="hidden" name="${k}" value="${esc(String(v))}">`).join("")}
-      ${resultFields(call?s:{campaign:t.campaign},call).replace("Комментарий, если нужен",risk?"Вывод по сигналу":"Комментарий, если нужен")}
+      ${resultFields(call?s:{campaign:t.campaign,rules:u.trackerRules},call).replace("Комментарий, если нужен",risk?"Вывод по сигналу":"Комментарий, если нужен")}
       <button class="btn primary" data-busy-text="Сохраняю…">Сохранить результат</button></form></aside>`;
   }
   function timeline(u,c){

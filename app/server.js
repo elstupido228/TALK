@@ -111,6 +111,7 @@ function createApp(db, opts = {}) {
   const commercial=require("./commercial"),profiles=commercial.store(db);
   const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
+  const ruleStore=require("./tracker-rules").store(db);
   const tracker=require("./tracker").create(db,work,deals,contracts,tasks,clients,ews);
   const investments=require("./investments").store(db);
   const handover=require("./handover").handover(db,org,deals,contracts,work);
@@ -404,6 +405,7 @@ function createApp(db, opts = {}) {
     if(user){
       const visible=user.visible;
       user.visible=d=>visible(d)||work.requested(user,d);
+      user.trackerRules=ruleStore.read();
       user.datasetOwner=user.viewRole ? [user.actorId,user.id,user.viewRole].join("/") : user.id;
       let inboxCache;
       Object.defineProperty(user,"inbox",{get:()=>inboxCache??=inbox(user)});
@@ -438,6 +440,22 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    if(p==="/tasks/rules"){
+      if(!user)return H.redirect(res,"/login?next=/tasks/rules");
+      if(!user.permits("manage"))return forbidden();
+      if(req.method==="GET")return H.send(res,200,ruleStore.page(user));
+      if(req.method!=="POST")return forbidden();
+      const f=await H.readForm(req);
+      try{
+        const changed=ruleStore.save(user,f);
+        return done(res,p,changed?"Правила трекера обновлены.":"Правила не изменились.");
+      }catch(e){
+        if(!e.status)throw e;
+        if(e.status===409)return H.send(res,409,ruleStore.page(user,e.message));
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,V.errorPage(user,e.status,e.message));
+      }
+    }
     if(p==="/campaigns"){
       if(!user)return H.redirect(res,"/login?next=/campaigns");
       if(!can(user,"pages.view")||!campaign.allowed(user))return forbidden();

@@ -86,16 +86,21 @@ function tasksPage(user,m){
       people.get(t.assignee_id).push(t);
     }
   }
-  const list=m.tasks.filter(matches),done=m.done.filter(matches).slice(0,50);
+  const visible=m.tasks.filter(matches);
+  const limit=user.trackerRules?.escalate;
+  const control=limit&&!m.mine&&(user.full||user.permits("transfer")||user.hasRole("sales"));
+  const urgent=control?visible.filter(t=>t.due&&t.due<=addDays(today(),-limit)):[];
+  const list=urgent.length?visible.filter(t=>!urgent.includes(t)):visible,done=m.done.filter(matches).slice(0,50);
   const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
-  return layout({title:"Задачи",user,active:"tasks",body:`<div class="head-row"><h1>Задачи</h1>${require("./campaigns").allowed(user)?'<a class="btn" href="/campaigns">Групповые задачи</a>':""}</div>
+  return layout({title:"Задачи",user,active:"tasks",body:`<div class="head-row"><h1>Задачи</h1>${user.permits("manage")?'<a class="btn" href="/tasks/rules">Правила трекера</a>':""}${require("./campaigns").allowed(user)?'<a class="btn" href="/campaigns">Групповые задачи</a>':""}</div>
 <p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
-${!m.mine&&employee?`<p>${list.length?who(list[0]):"Сотрудник"} · ${list.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
+${!m.mine&&employee?`<p>${visible.length?who(visible[0]):"Сотрудник"} · ${visible.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
 <nav class="track-filters" aria-label="Направление">${Object.entries({"":"Все направления",...groups}).map(([k,label])=>`<a href="${esc(base+(k?suffix+"group="+k:""))}" ${selected===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
 ${people.size?`<details class="panel tracker"><summary>Контроль исполнения · сотрудников: ${people.size}</summary>${[...people].map(([id,ts])=>`<a class="track-history" href="/tasks?all=1&amp;employee=${id}${selected?"&amp;group="+selected:""}"><b>${who(ts[0])}</b><span>В работе ${ts.length} · просрочено ${ts.filter(t=>t.late).length} · без срока ${ts.filter(t=>!t.due).length} · нарушено обещаний ${ts.filter(t=>t.kind==="promise"&&t.late).length}</span></a>`).join("")}</details>`:""}
 ${focus&&!panel?'<p role="status">Поручение уже обработано или недоступно. Проверьте очередь.</p>':""}
 <div class="track-layout${panel?" expanded":""}"><div class="dash unified">
-${list.length?"":'<p class="panel wide">Открытых задач нет.</p>'}
+${visible.length?"":'<p class="panel wide">Открытых задач нет.</p>'}
+${group("Контроль руководителя · задержка от "+limit+" дн.",urgent)}
 ${group("Просрочено",list.filter(t=>t.due&&status(t)==="overdue"))}
 ${group("Сегодня",list.filter(t=>t.due&&status(t)==="today"))}
 ${group("Без срока",list.filter(t=>!t.due))}

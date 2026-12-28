@@ -31,6 +31,25 @@
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
 
   function init(root) {
+    for (const f of root.querySelectorAll("[data-rule-editor]")) {
+      const inputs=fields(f),initial=inputs.map(i=>i.value);
+      function refresh(){
+        const n=inputs.filter((e,i)=>e.value!==initial[i]).length;
+        if(n)dirty.add(f);else dirty.delete(f);
+        f.querySelector("[data-rule-changes]").textContent=n?"Изменений · "+n:"";
+        f.querySelector("[data-rule-count]").textContent=inputs.filter(e=>e.max==="365"&&e.valueAsNumber>=4&&e.valueAsNumber<=365).length;
+      }
+      f.addEventListener("input",refresh);
+      f.addEventListener("change",refresh);
+      for (const input of f.querySelectorAll("input[type=number]")) {
+        const check=()=>{
+          const min=input.name==="first"||input.max==="365"?4:0;
+          input.setCustomValidity(input.valueAsNumber>0&&input.valueAsNumber<min?"Укажите 0 или число от 4.":"");
+        };
+        input.addEventListener("input",check);
+        input.addEventListener("invalid",()=>input.closest("details")?.setAttribute("open",""));
+      }
+    }
     for(const f of root.querySelectorAll("[data-batch]")){
       const all=f.querySelector("[data-all]"), boxes=[...f.querySelectorAll(".batch-item input")],button=f.querySelector("button");
       all.closest("label").hidden=false;
@@ -49,6 +68,10 @@
       count();
     }
     root.querySelectorAll("[data-outcome]").forEach(select=>{
+      const dates=JSON.parse(select.dataset.dates||"{}");
+      const due=select.form.querySelector("[data-when] input[name=due]");
+      const manual=new Map();
+      due?.addEventListener("input",()=>manual.set(select.value,due.value));
       function sync(){
         const k=select.value;
         for(const label of select.form.querySelectorAll("[data-when]")){
@@ -58,7 +81,13 @@
         const next=select.form.querySelector("[data-next]");
         if(next)next.textContent=({promise:"Дата оплаты",docs:"Проверить получение документов",review:"Срок проверки"})[k]||"Следующий контакт";
       }
-      select.addEventListener("change",sync);
+      select.addEventListener("change",()=>{
+        sync();
+        if(due) {
+          due.value=manual.get(select.value)??dates[select.value]??due.defaultValue;
+          if(select.form.hasAttribute("data-draft"))store(select.form);
+        }
+      });
       queueMicrotask(sync);
     });
     const settings = root.querySelector(".ra-settings");

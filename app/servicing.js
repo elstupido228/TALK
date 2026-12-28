@@ -136,7 +136,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     const monitors=actions.includes("return")?people("monitor").filter(a=>a.id!==row.owner_id):[];
     const recipient=monitors.find(a=>a.id===route?.previous_owner)?.name;
     const rescheduled=contract&&route?.kind==="accept"&&events.some(e=>e.id>route.id&&e.kind==="reschedule");
-    return {rescheduled,progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
+    return {rules:u.trackerRules,rescheduled,progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -237,7 +237,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
         else item((s.progress?.next||"Начать переговоры")+" · "+money(l.overdue),c.owner_id,s.progress?.due||null);
       }
       else if(l.dpd>=30)item("Проверить направление в СПА · "+l.dpd+" дн.");
-      else if(s.needs)add(label,href,(tracker.follow[s.contact?.category]||"Связаться с клиентом")+" · "+money(l.overdue),s.caller,s.contact?.due,"debt","call-"+c.id);
+      else if(s.needs)add(label,href,(tracker.follow[s.contact?.category]||"Связаться с клиентом")+" · "+money(l.overdue),s.caller,s.contact?.due||(!s.contact&&u.trackerRules?.first&&l.oldest?require("./tasks").addDays(l.oldest,u.trackerRules.first):null),"debt","call-"+c.id);
       if(l.overdue)for(const p of s.open)item("Проверить обещание · "+money(p.left),c.owner_id,p.due,"promise");
       for(const j of s.jobs)add(label,href,j.note,j.owner,j.due,"task","job-"+j.id);
     }

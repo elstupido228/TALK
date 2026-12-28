@@ -1184,6 +1184,61 @@ test("Гостевой вход закреплён за одной ролью и
   assert.equal(org.context(u,"token"),null);
 });
 
+test("Правила трекера · права, конфликт, журнал и возврат версии",async t=>{
+  const {login,one}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const r={...require("../app/tracker-rules").defaults(),event:0,yellow:0,version:0};
+  const path="/tasks/rules",post=f=>req(path,{...r,...f});
+  await view(7);
+  assert.equal((await req(path)).code,403);
+  assert.equal((await post({})).code,403);
+  await view(8);
+  assert.match((await req("/")).text,/Правила трекера/);
+  assert.equal((await post({first:30})).code,400);
+  assert.equal((await post({source:3})).code,400);
+  assert.equal((await post({miss:-1})).code,400);
+  assert.equal((await post({first:5})).code,303);
+  assert.equal((await post({first:6})).code,409);
+  assert.equal((await post({version:1,restore:0})).code,303);
+  assert.equal((await post({version:2,restore:1})).code,303);
+  assert.equal(one("SELECT count(*) n FROM tracker_rules").n,3);
+  assert.match((await req(path)).text,/name="first" value="5"/);
+  const {triggered}=require("../app/tracker-rules");
+  assert.ok(triggered(r,"red",null));
+  assert.ok(!triggered(r,"yellow",true));
+  assert.ok(triggered({...r,event:true},"green",true));
+});
+test("Правила трекера · сроки, вопросы в карточке и очереди, контроль без дубля",async t=>{
+  const {db,login}=await setup(t,true),req=await login();
+  require("../scripts/demo-contracts").demoContracts(db);
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const {today,addDays}=require("../app/tasks");
+  const due=addDays(today(),3);
+  await view(8);
+  const r={...require("../app/tracker-rules").defaults(),event:1,yellow:1,first:5,source:0,photos:10,docs:3,escalate:2,version:0};
+  assert.equal((await req("/tasks/rules",r)).code,303);
+  await view(7);
+  const boss=(await req("/tasks?all=1")).text;
+  assert.match(boss,/Контроль руководителя · задержка от 2/);
+  assert.equal(boss.split("ДЕМО-103").length,2);
+  await view(1);
+  for(const path of ["/tasks?run=call-3","/contracts/3"]){
+    const html=(await req(path)).text;
+    assert.match(html,/Фотографии имущества/);
+    assert.doesNotMatch(html,/name="source"/);
+    assert.ok(html.includes(due));
+  }
+  const post=extra=>req("/contracts/3/work",{kind:"outcome",version:1,due,last:0,token:require("node:crypto").randomUUID(),
+    result:"docs",reason:"Задержка поступлений",prospect:"Срок уточняется",documents:"Запрошены",rulesVersion:1,...extra});
+  assert.equal((await post({rulesVersion:0})).code,409);
+  assert.equal((await post({})).code,400);
+  assert.equal((await post({photos:"Получены"})).code,303);
+  await view(8);
+  assert.equal((await req("/tasks/rules",{version:1,restore:0})).code,303);
+  await view(1);
+  assert.match((await req("/tasks")).text,/Проверить получение документов/);
+  assert.equal(db.prepare("SELECT due FROM work_events WHERE contract_id=3").get().due,due);
+});
 test("Трекер · недозвон сохраняет контроль, обязательные ответы, обещание, история",async t=>{
   const {db,one,login}=await setup(t,true),req=await login();
   require("../scripts/demo-contracts").demoContracts(db);

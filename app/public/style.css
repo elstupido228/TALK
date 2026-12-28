@@ -265,6 +265,23 @@ main.page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 40px; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 main.page:has(.board) { max-width: none; }
 .kcol { background: var(--gray-bg); border-radius: 12px; padding: 10px; min-height: 240px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; }
+.rule-editor { max-width:760px; overflow-wrap:anywhere }
+.rule-editor .panel { margin:12px 0; }
+.rule-editor summary,.rule-editor button,.rule-editor input,.rule-editor select,.rule-editor a { font-size:1rem; min-height:44px }
+.rule-editor summary { padding:10px 0; font-weight:600; cursor:pointer }
+.rule-editor .rule-line { display:grid; grid-template-columns:minmax(0,1fr) 92px; gap:12px; align-items:center; padding:6px 0; border-top:1px solid var(--line); font-size:1rem }
+.rule-line:has(select) { grid-template-columns:minmax(0,1fr) 165px }
+.rule-editor .rule-line :is(input,select) { width:100%; min-width:0 }
+.rule-editor :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.rule-editor article { padding:12px 0; border-top:1px solid var(--line) }
+.rule-editor article p { margin:6px 0 }
+.rule-editor .ct-back { display:inline-flex; align-items:center }
+.rule-editor .rule-save { position:sticky; bottom:0; background:var(--card); padding:10px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px; align-items:center; z-index:1 }
+.rule-editor :is(input,summary,select) { scroll-margin-block:90px 110px }
+.rule-editor input,.rule-editor select { border-radius:8px; padding:6px 10px; border:1px solid var(--muted); color:var(--text); background:var(--card) }
+@media(max-width:500px){
+ .rule-editor .rule-line:has(select) { grid-template-columns:1fr; gap:4px }
+}
 .batch { max-width:860px; overflow-wrap:anywhere }
 .batch .ct-form { margin-top:12px; }
 .batch small { display:block; font-size:.9rem; color:var(--muted) }
