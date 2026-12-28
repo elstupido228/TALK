@@ -814,3 +814,12 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 .rating-code { display:grid; gap:4px; margin-block:12px }
 .rating-code input { min-width:0; width:100% }
 [data-ranking] button:disabled { opacity:.65; cursor:not-allowed }
+
+.band {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:8px;margin-block:8px;align-items:center}
+.band input {min-width:0;width:100%}
+.band button,[data-add] {padding-inline:8px}
+.commercial .committee {border-top:1px solid var(--line);margin-top:12px;padding-block:12px}
+.commercial .committee textarea {width:100%;font-size:1rem;background:var(--card);color:var(--text);border:1px solid var(--muted);border-radius:8px;padding:8px}
+#committee {scroll-margin-top:80px}
+.commercial .committee label {display:grid;gap:6px;margin-block:8px}
+.commercial .committee button {min-height:44px;margin:6px 6px 0 0}

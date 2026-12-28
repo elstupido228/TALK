@@ -8,11 +8,11 @@ const roles = {
   analyst: ["Андеррайтер", "own", "read review"],
   monitor: ["Специалист мониторинга", "own", "read tasks portfolio upload"],
   spa: ["Специалист СПА", "own", "read tasks portfolio"],
-  director: ["Руководитель компании", "company", "read transfer tasks portfolio"],
+  director: ["Руководитель компании", "company", "read transfer tasks portfolio committee"],
   admin: ["Администратор", "company", "read transfer manage"]
 };
 const rights = {read:"Просмотр сделок",edit:"Ведение продаж",tasks:"Работа с задачами",transfer:"Передача ответственности",
-  review:"Заключение по заявке",portfolio:"Мониторинг",upload:"Загрузка портфеля",map:"Изменение и возврат карты",kpa:"Регистрация поручений КПА",manage:"Управление правами"};
+  review:"Заключение по заявке",portfolio:"Мониторинг",upload:"Загрузка портфеля",map:"Изменение и возврат карты",committee:"Решения по исключениям клиентов",kpa:"Регистрация поручений КПА",manage:"Управление правами"};
 const day = () => new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Moscow"});
 const hash = token => createHash("sha256").update(token).digest("hex");
 function check(ok, message="Проверьте назначение и срок действия.") {
@@ -169,11 +169,11 @@ function organization(db, demo=false) {
         if(key==="manage")return actor.role==="admin";
         if(key==="upload")return can(actor,"ews.upload");
         if(key==="map")return can(actor,"deals.edit");
-        if(key==="kpa")return false;
+        if(key==="kpa"||key==="committee")return false;
         return ["read","portfolio"].includes(key)||can(actor,"deals.edit");
       }
       return assignments.some(a=>allow(a,key) && (key==="read"||allow(a,"read")) &&
-        (!["manage","map"].includes(key)||a.scope==="company") &&
+        (!["manage","map","committee"].includes(key)||a.scope==="company") &&
         (!d || (inScope(a,d) && (!u.unassigned(d)|| (allow(a,"transfer") && (unitOf(d)||["admin","director"].includes(a.role)))))));
     };
     u.access=key=>{

@@ -52,7 +52,10 @@ function ownership(db,org,deals,contracts){
       for(const a of choices){
         a.clients=counts.find(x=>x.manager===a.id)?.n||0;
         a.deals=live.filter(d=>d.owner_id===a.id).length;
-        a.jobs=u.inbox.filter(t=>t.assignee_id===a.id).length;
+        const jobs=u.inbox.filter(t=>t.assignee_id===a.id);
+        a.jobs=jobs.length;
+        a.late=jobs.filter(t=>t.due&&t.due<today()).length;
+        a.recent=db.prepare("SELECT count(*) n FROM client_owners WHERE manager=? AND at>=? AND id IN (SELECT max(id) FROM client_owners GROUP BY client)").get(a.id,Date.now()-30*86400000).n;
       }
     }
     return {active,change,blocked,choices,log:change?log:[],mine:mine(u,c)};
@@ -86,7 +89,7 @@ function panel(c,m){
   ${choices.length?`<form class="ct-form" method="post" action="/clients/${c.id}/manager">
   <input type="hidden" name="version" value="${active?.id||0}">
   ${choices.map(a=>`<label class="owner-choice"><input type="radio" required name="manager" value="${a.id}:${a.unit}" ${choices.length===1?"checked":""}>
-  <span><b>${esc(a.name)}</b> · ${esc(a.department)}<br><span class="owner-load"><span>Клиентов · ${a.clients}</span><span>Сделок · ${a.deals}</span><span>Задач · ${a.jobs}</span></span></span></label>`).join("")}
+  <span><b>${esc(a.name)}</b> · ${esc(a.department)}<br><span class="owner-load"><span>Клиентов · ${a.clients}</span><span>Сделок · ${a.deals}</span><span>Задач · ${a.jobs}</span><span>Просрочено · ${a.late}</span><span>Закреплено за 30 дней · ${a.recent}</span></span></span></label>`).join("")}
   <span class="muted">Показаны открытые сделки и задачи. Ответственные за них и за договоры сохранятся.</span>
   <button class="btn primary" data-busy-text="Сохраняю…">${active?"Подтвердить смену":"Закрепить клиента"}</button></form>`:"<p>Других доступных менеджеров нет.</p>"}</details>`:""}
   ${active&&m.change?'<a class="ct-back" href="/clients?owner=free">К клиентам без менеджера</a>':""}

@@ -95,7 +95,11 @@ function createApp(db, opts = {}) {
     const names=new Map(db.prepare("SELECT id,name FROM users").all().map(a=>[a.id,a.name]));
     const workItems=work.queue(u,contracts.all(u),accessibleClient).map(t=>({...t,assignee_name:names.get(t.assignee_id)}));
     const dealItems=openTasks(u).map(t=>({...t,canToggle:u.permits("tasks",deals.get(t.deal_id))}));
-    return tracker.enrich(u,[...workItems,...dealItems],names);
+    const requests=committee.queue(u,id=>accessibleClient(u,clients.get(id)),id=>{
+      const c=clients.get(id),party=rankingSource("dadata","party",c.inn);
+      return commercial.decision(commercial.profile(currentReview(c),party,u.ranking),u.ranking,party).eligible;
+    });
+    return tracker.enrich(u,[...workItems,...dealItems,...requests],names);
   }
   // документы сделок — рядом с базой (DATA_DIR/files); в тестах — отдельный каталог (opts.filesDir)
   const files = createFiles(db, deals, opts.filesDir || path.join(process.env.DATA_DIR || path.join(__dirname, "..", "data"), "files"));
@@ -109,6 +113,8 @@ function createApp(db, opts = {}) {
   const approval=require("./approval");
   const boards=require("./boards");boards.init(db);
   const commercial=require("./commercial"),profiles=commercial.store(db);
+  const committee=require("./committee").store(db);
+  const currentReview=c=>committee.latest(profiles.latest(c));
   const ranking=require("./ranking"),rating=ranking.store(db);
   function rankingSource(id,op,inn){
     if(!inn)return null;
@@ -322,7 +328,7 @@ function createApp(db, opts = {}) {
     if (party.failed) return { ...m, error: `DaData: ${party.failed}` };
     const ok = (r) => (r.failed ? null : r);
     const portal = { contracts:contracts.all(user).filter(c=>c.inn===inn), client: accessibleClient(user,clients.byInn(inn))?clients.byInn(inn):null, deals: visibleDeals(user).filter((d) => d.inn === inn) };
-    return { ...m, review:profiles.latest(portal.client), party, fin: ok(fin), classes: fin.data?.reports ? annualClasses(fin.data) : [], margins: fin.data?.reports ? annualMargins(fin.data) : null, docs: fin.data?.reports ? toDocs(fin.data) : [], side: { kontur: ok(kontur), spark: ok(spark), onec: ok(onec), crm: ok(crm) }, portal };
+    return { ...m, review:currentReview(portal.client), party, fin: ok(fin), classes: fin.data?.reports ? annualClasses(fin.data) : [], margins: fin.data?.reports ? annualMargins(fin.data) : null, docs: fin.data?.reports ? toDocs(fin.data) : [], side: { kontur: ok(kontur), spark: ok(spark), onec: ok(onec), crm: ok(crm) }, portal };
   }
 
   // Страницы для вошедших: [путь, право, рендер]
@@ -330,12 +336,12 @@ function createApp(db, opts = {}) {
     const q=(url.searchParams.get("q")||"").trim(),filter=url.searchParams.get("profile")||"",owner=url.searchParams.get("owner")||"";
     const list=clientsFor(u,q).map(c=>{
       const cached=rankingSource("dadata","party",c.inn);
-      const key=commercial.decision(commercial.profile(profiles.latest(c),cached),u.ranking,cached).key;
-      const rank=["pass","pending"].includes(key)?ranking.score(u.ranking,cached,rankingSource("fin","reports",c.inn)):null;
+      const key=commercial.decision(commercial.profile(currentReview(c),cached,u.ranking),u.ranking,cached).key;
+      const rank=["pass","secondary","pending"].includes(key)?ranking.score(u.ranking,cached,rankingSource("fin","reports",c.inn)):null;
       return {...c,key,rank,manager:ownership.current(c.id),deals:clientDeals(u,c)};
     });
     const ranked=url.searchParams.get("sort")==="rating";
-    const order={pass:0,pending:1,review:2,blocked:3};
+    const order={pass:0,secondary:1,pending:2,review:3,blocked:4};
     if(ranked)list.sort((a,b)=>order[a.key]-order[b.key]||(b.rank?.low??0)-(a.rank?.low??0)||(a.rank?.missing??0)-(b.rank?.missing??0));
     return {q,filter,owner,ranked,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
       (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))};
@@ -944,6 +950,21 @@ function createApp(db, opts = {}) {
         return H.send(res,e.status,V.errorPage(user,e.status,e.message));
       }
     }
+    const committeePath=p.match(/^\/clients\/(\d+)\/committee$/);
+    if(committeePath&&req.method==="POST"){
+      if(!user)return forbidden();
+      const f=await H.readForm(req),c=clients.get(+committeePath[1]);
+      if(!c||!accessibleClient(user,c))return forbidden();
+      try{
+        user.ranking=rating.read();
+        committee.save(user,c,currentReview(c),f,rankingSource("dadata","party",c.inn),rankingSource("fin","reports",c.inn),canLaunch(user,c));
+        return done(res,"/clients/"+c.id+"#committee","Статус обращения обновлён.");
+      }catch(e){
+        if(!e.status)throw e;
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,e.message,"text/plain; charset=utf-8");
+      }
+    }
     const commercialPath=p.match(/^\/clients\/(\d+)\/commercial$/);
     if(commercialPath&&req.method==="POST"){
       if(!user)return forbidden();
@@ -972,7 +993,7 @@ function createApp(db, opts = {}) {
       if(user.limited && !accessibleClient(user,client,req.method==="POST"))return forbidden();
       if (!client) return H.send(res, 404, V.errorPage(user, 404, "Клиент не найден."));
       // сведения об организации (DaData, из кэша коннектора) — на карточке клиента всегда, не только в проверке по ИНН
-      const info = async () => ({review:profiles.latest(client),...(client.inn?await checkClient(user,client.inn):{})});
+      const info = async () => ({review:currentReview(client),...(client.inn?await checkClient(user,client.inn):{})});
       if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), news:url.searchParams.get("news"), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
       if (cp[2] && req.method === "GET") return H.redirect(res, `/clients/${client.id}`);
       if (cp[2] && req.method === "POST") {

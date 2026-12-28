@@ -32,13 +32,41 @@
 
   function init(root) {
     for(const f of root.querySelectorAll("[data-ranking]")){
-      const inputs=fields(f),initial=inputs.map(i=>i.value);
+      const snapshot=()=>JSON.stringify(fields(f).map(i=>[i.name,i.value]));
+      const initial=snapshot();
+      for(const section of f.querySelectorAll("[data-scale]")){
+        const list=section.querySelector("[data-steps]"),add=section.querySelector("[data-add]");
+        function refresh(){
+          [...list.children].forEach((row,i)=>{
+            for(const input of row.querySelectorAll("input")){
+              input.name=input.name.replace(/\d+$/,String(i));
+              input.setAttribute("aria-label",input.getAttribute("aria-label").replace(/\d+$/,String(i+1)));
+            }
+            row.querySelector("button").disabled=list.children.length===1;
+            row.querySelector("button").setAttribute("aria-label","Удалить ступень "+(i+1));
+          });
+          add.disabled=list.children.length>=12;
+        }
+        refresh();
+        section.addEventListener("click",e=>{
+          if(e.target===add){
+            const row=list.lastElementChild.cloneNode(true);
+            for(const input of row.querySelectorAll("input"))input.value="";
+            list.append(row);
+            row.querySelector("input").focus();
+          }else if(e.target.matches("[data-drop]")){
+            e.target.closest(".band").remove();
+            add.focus();
+          }else return;
+          refresh();update();
+        });
+      }
       function update(){
         const total=[...f.querySelectorAll("[data-weight]")].reduce((n,i)=>n+(i.valueAsNumber||0),0);
-        const changed=inputs.some((i,n)=>i.value!==initial[n]);
+        const changed=snapshot()!==initial;
         if(changed)dirty.add(f);else dirty.delete(f);
         f.querySelector("output").textContent="Итого "+total+"%"+(total===100?(changed?" · Не сохранено":""):" · Нужно 100%");
-        f.querySelector("button").disabled=total!==100;
+        f.querySelector(".rule-save button").disabled=total!==100;
       }
       f.addEventListener("input",update);
       f.addEventListener("invalid",e=>e.target.closest("details")?.setAttribute("open",""),true);
