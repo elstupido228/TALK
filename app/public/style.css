@@ -810,3 +810,7 @@ body:has(.ra) .toast button { min-width:44px; min-height:44px; }
 .track-layout.expanded .todo .track-run { margin-left:auto }
 .track-layout .todo .work-link span,.track-layout .todo .due { font-size:14px }
 .track-layout .todo .work-link {min-height:44px}
+
+.rating-code { display:grid; gap:4px; margin-block:12px }
+.rating-code input { min-width:0; width:100% }
+[data-ranking] button:disabled { opacity:.65; cursor:not-allowed }

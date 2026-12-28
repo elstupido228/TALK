@@ -47,7 +47,7 @@ module.exports = {
         if (!s.length) return { found: false, inn: String(inn) };
         return { found: true, ...card(s[0].data) };
       },
-      async sandbox({ inn }) {
+      sandbox({ inn }) {
         if (!validInn(inn)) throw fail("bad_request", "ИНН — 10 или 12 цифр", 400);
         return { found: true, inn: String(inn), kpp: null, ogrn: null, type: "LEGAL", name: SANDBOX[inn] || "ООО «Условная организация»", full_name: null,
           status: "ACTIVE", status_label: "действует", registered: "2015-03-01", liquidated: null, address: "условный адрес, г. Москва", okved: "77.39.1",

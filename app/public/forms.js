@@ -31,6 +31,19 @@
   const forget = (f) => { dirty.delete(f); try { sessionStorage.removeItem(draftKey(f)); } catch (e) {} };
 
   function init(root) {
+    for(const f of root.querySelectorAll("[data-ranking]")){
+      const inputs=fields(f),initial=inputs.map(i=>i.value);
+      function update(){
+        const total=[...f.querySelectorAll("[data-weight]")].reduce((n,i)=>n+(i.valueAsNumber||0),0);
+        const changed=inputs.some((i,n)=>i.value!==initial[n]);
+        if(changed)dirty.add(f);else dirty.delete(f);
+        f.querySelector("output").textContent="Итого "+total+"%"+(total===100?(changed?" · Не сохранено":""):" · Нужно 100%");
+        f.querySelector("button").disabled=total!==100;
+      }
+      f.addEventListener("input",update);
+      f.addEventListener("invalid",e=>e.target.closest("details")?.setAttribute("open",""),true);
+      update();
+    }
     for (const f of root.querySelectorAll("[data-rule-editor]")) {
       const inputs=fields(f),initial=inputs.map(i=>i.value);
       function refresh(){

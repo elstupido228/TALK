@@ -1312,3 +1312,47 @@ test("Трекер · сигнал модели только в области �
   assert.equal((await req("/tasks/signal",result)).code,409);
   assert.doesNotMatch((await req("/tasks?group=risk")).text,/run=risk-7/);
 });
+
+test("Коммерческий рейтинг — веса, границы, неизвестные данные и исключения",()=>{
+  const {score,defaults:r,exclusions,parse}=require("../app/ranking");
+  const p={data:{registered:"2020-04-01",okved:"77.39.1"}};
+  const fin={data:{reports:[{pnl:{current:{2110:200000,2400:1},previous:{2110:199999,2400:0}},balance:{current:{1520:100000}}}]}};
+  assert.equal(score(r,p,fin,"2023-04-02").low,100);
+  assert.equal(score(r,p,fin,"2023-04-01").low,85);
+  assert.equal(score(r,p,{...fin,stale:true}).missing,75);
+  assert.equal(score(r,null,null).missing,100);
+  assert.equal(score(r,p,{...fin,fallback:true}).low,25);
+  assert.equal(score(r,p,{...fin,source:"sandbox"}).missing,75);
+  assert.equal(score({...r,debt:0,profit:25},p,fin).low,100);
+  assert.equal(exclusions(r,{data:{okved:"56.10"}}).length,1);
+  assert.throws(()=>parse({...r,revenue:40}));
+  assert.throws(()=>parse({...r,preferred:"56.11"}));
+  assert.throws(()=>parse({...r,regions:"<script>"}));
+  const {decision}=require("../app/commercial");
+  const f={region:"ok",sector:"ok",activity:"ok",stop:"ok",claims:"50",assets:"1000"};
+  assert.equal(decision(f,{...r,claimsLimit:5}).key,"pass");
+  assert.equal(decision(f,{...r,claimsLimit:4}).key,"review");
+  assert.equal(decision(f,{...r,regions:"RU-MOW"},{data:{regionCode:"RU-MOW"}}).key,"blocked");
+});
+test("Коммерческий рейтинг — администратор, КМ, пересчёт, конфликт версий и восстановление",async t=>{
+  const {login}=await setup(t,true),req=await login();
+  const view=assignment=>req("/roles",{op:"view",assignment});
+  const path="/clients/rating",v={...require("../app/ranking").defaults,preferred:"01",excluded:"77"};
+  await view(1);
+  assert.equal((await req(path)).code,403);
+  assert.equal((await req(path,v)).code,403);
+  assert.match((await req("/clients?sort=rating")).text,/90–100 из 100/);
+  await view(8);
+  assert.match((await req(path)).text,/Веса факторов/);
+  assert.equal((await req(path,{...v,profit:0})).code,400);
+  assert.equal((await req(path,v)).code,303);
+  assert.equal((await req(path,v)).code,409);
+  await view(1);
+  for(const url of ["/clients/5","/check?inn=0000000001","/clients?profile=blocked"])assert.match((await req(url)).text,/Исключён из отбора/);
+  assert.doesNotMatch((await req("/clients?profile=pending")).text,/clients[/]5#commercial/);
+  await view(8);
+  assert.equal((await req(path,{version:1,restore:0})).code,303);
+  assert.match((await req(path)).text,/Версия 2/);
+  await view(1);
+  assert.match((await req("/clients/5")).text,/90–100 из 100/);
+});

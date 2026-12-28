@@ -109,6 +109,12 @@ function createApp(db, opts = {}) {
   const approval=require("./approval");
   const boards=require("./boards");boards.init(db);
   const commercial=require("./commercial"),profiles=commercial.store(db);
+  const ranking=require("./ranking"),rating=ranking.store(db);
+  function rankingSource(id,op,inn){
+    if(!inn)return null;
+    if(/^0{9}[1-3]$/.test(inn))return {source:"sandbox",data:require("./connectors/"+id).ops[op].sandbox({inn})};
+    return connectors.peek?.(id,op,{inn});
+  }
   const ownership=require("./client-owners").ownership(db,org,deals,contracts);
   const work=require("./servicing").servicing(db,contracts,ledger,org,deals,(u,c)=>accessibleClient(u,c));
   const ruleStore=require("./tracker-rules").store(db);
@@ -323,11 +329,15 @@ function createApp(db, opts = {}) {
   function selection(u,url){
     const q=(url.searchParams.get("q")||"").trim(),filter=url.searchParams.get("profile")||"",owner=url.searchParams.get("owner")||"";
     const list=clientsFor(u,q).map(c=>{
-      const cached=c.inn&&connectors.peek?.("dadata","party",{inn:c.inn});
-      const key=commercial.decision(commercial.profile(profiles.latest(c),cached)).key;
-      return {...c,key,manager:ownership.current(c.id),deals:clientDeals(u,c)};
+      const cached=rankingSource("dadata","party",c.inn);
+      const key=commercial.decision(commercial.profile(profiles.latest(c),cached),u.ranking,cached).key;
+      const rank=["pass","pending"].includes(key)?ranking.score(u.ranking,cached,rankingSource("fin","reports",c.inn)):null;
+      return {...c,key,rank,manager:ownership.current(c.id),deals:clientDeals(u,c)};
     });
-    return {q,filter,owner,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
+    const ranked=url.searchParams.get("sort")==="rating";
+    const order={pass:0,pending:1,review:2,blocked:3};
+    if(ranked)list.sort((a,b)=>order[a.key]-order[b.key]||(b.rank?.low??0)-(a.rank?.low??0)||(a.rank?.missing??0)-(b.rank?.missing??0));
+    return {q,filter,owner,ranked,canEdit:can(u,"deals.edit"),clients:list.filter(c=>
       (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))};
   }
   const campaign=require("./campaigns"),campaigns=campaign.store(db,org,accessibleClient,selection);
@@ -406,6 +416,7 @@ function createApp(db, opts = {}) {
       const visible=user.visible;
       user.visible=d=>visible(d)||work.requested(user,d);
       user.trackerRules=ruleStore.read();
+      user.ranking=rating.read();
       user.datasetOwner=user.viewRole ? [user.actorId,user.id,user.viewRole].join("/") : user.id;
       let inboxCache;
       Object.defineProperty(user,"inbox",{get:()=>inboxCache??=inbox(user)});
@@ -440,6 +451,21 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    if(p==="/clients/rating"){
+      if(!user)return H.redirect(res,"/login?next=/clients/rating");
+      if(!user.permits("manage"))return forbidden();
+      if(req.method==="GET")return H.send(res,200,rating.page(user));
+      if(req.method!=="POST")return forbidden();
+      const f=await H.readForm(req);
+      try{
+        const changed=rating.save(user,f);
+        return done(res,p,changed?"Методика обновлена.":"Настройки не изменились.");
+      }catch(e){
+        if(!e.status)throw e;
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,e.message,"text/plain; charset=utf-8");
+      }
+    }
     if(p==="/tasks/rules"){
       if(!user)return H.redirect(res,"/login?next=/tasks/rules");
       if(!user.permits("manage"))return forbidden();

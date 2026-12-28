@@ -115,7 +115,7 @@ module.exports = {
         }
         throw new Error(errors.join("; "));
       },
-      async sandbox({ inn }) {
+      sandbox({ inn }) {
         if (!validInn(inn)) throw fail("bad_request", "ИНН — 10 или 12 цифр", 400);
         return sandboxReports(String(inn));
       },
