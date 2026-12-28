@@ -49,7 +49,7 @@ function paymentsStore(db,model) {
   db.exec("CREATE TABLE IF NOT EXISTS contract_snapshots(contract_id INTEGER NOT NULL REFERENCES contracts(id),version INTEGER NOT NULL,body TEXT NOT NULL,author INTEGER NOT NULL REFERENCES users(id),created_at INTEGER NOT NULL,PRIMARY KEY(contract_id,version))");
   const latest=db.prepare("SELECT version,body FROM contract_snapshots WHERE contract_id=? ORDER BY version DESC LIMIT 1");
   let onSnapshot;
-  function save(row,u,input) {
+  function save(row,u,input,onSaved) {
     check(input && Number.isSafeInteger(input.version) && input.version>=0 && input.full===true,"Нужен полный снимок с номером версии.");
     const schedule=normalize(input.schedule,"due",row),payments=normalize(input.payments,"date",row);
     const body=JSON.stringify({schedule,payments});
@@ -63,7 +63,9 @@ function paymentsStore(db,model) {
         if(old.id)check(JSON.stringify(keyed.get(old.id))===JSON.stringify(old),"Поступление с ID нельзя изменить или убрать из снимка.",409);
       }
       db.prepare("INSERT INTO contract_snapshots VALUES(?,?,?,?,?)").run(row.id,version+1,body,u.actorId||u.id,Date.now());
-      onSnapshot?.(row,u,read(row,undefined,true));
+      const snapshot=read(row,undefined,true);
+      onSnapshot?.(row,u,snapshot);
+      onSaved?.(snapshot);
       db.exec("COMMIT");
       return {version:version+1,repeat:false};
     } catch(e){db.exec("ROLLBACK");throw e;}

@@ -265,6 +265,11 @@ main.page { max-width: 1100px; margin: 0 auto; padding: 24px 20px 40px; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 main.page:has(.board) { max-width: none; }
 .kcol { background: var(--gray-bg); border-radius: 12px; padding: 10px; min-height: 240px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px; }
+.rs table { width:100%; table-layout:fixed; font-size: .9375rem; border-collapse:collapse; }
+.rs th,.rs td { padding:8px 4px; text-align:right; white-space:normal; overflow-wrap:anywhere; border-bottom:1px solid var(--line); }
+.rs th:first-child { width:29%; text-align:left }
+.rs { scroll-margin-top:100px }
+.rs button,.rs summary { min-height:44px }
 .flow { min-width:0; font-size:1rem }
 .flow-tabs,.phase-picker { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; }
 .flow-tabs a,.flow summary,.phase-picker button,.phase-picker select { min-height:44px; font-size:1rem; }

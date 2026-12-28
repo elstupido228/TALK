@@ -100,7 +100,8 @@ function createApp(db, opts = {}) {
   // документы сделок — рядом с базой (DATA_DIR/files); в тестах — отдельный каталог (opts.filesDir)
   const files = createFiles(db, deals, opts.filesDir || path.join(process.env.DATA_DIR || path.join(__dirname, "..", "data"), "files"));
   // исполнители задач — те, кто может вести сделки
-  const org=require("./organization").organization(db,opts.demo ?? process.env.TALK_STAGING_DEMO==="1");
+  const demoMode=opts.demo ?? process.env.TALK_STAGING_DEMO==="1";
+  const org=require("./organization").organization(db,demoMode);
   org.seed(deals);
   const contracts=require("./contracts").registerStore(db);
   const {paymentsStore,lines}=require("./contract-payments");
@@ -775,7 +776,7 @@ function createApp(db, opts = {}) {
       if (!dp[2] && req.method === "GET") return H.send(res, 200, W.dealPage(user, await dealModel(user, deal)));
     }
 
-    const action=p.match(/^\/(contracts|clients|deals)\/(\d+)\/(work|receipt)$/);
+    const action=p.match(/^\/(contracts|clients|deals)\/(\d+)\/(work|receipt|reschedule)$/);
     if(action && req.method==="POST"){
       if(!user || !can(user,"pages.view"))return forbidden();
       const f=await H.readForm(req), type=action[1].slice(0,-1),id=Number(action[2]);
@@ -783,6 +784,11 @@ function createApp(db, opts = {}) {
       if(!row || !(type==="contract"?contracts.visible(user,row):type==="deal"?user.visible(row):accessibleClient(user,row)))return forbidden();
       const path="/"+action[1]+"/"+id;
       try{
+        if(action[3]==="reschedule"){
+          if(type!=="contract"||!demoMode)return forbidden();
+          require("./reschedule").apply({db,ledger,work,demo:demoMode},row,user,f);
+          return done(res,path+"#work","График обновлён. Поступления не изменились.");
+        }
         if(action[3]==="receipt"){
           if(type!=="contract"||!user.demo||!canLoad(user,row))return forbidden();
           const l=ledger.read(row);
@@ -823,9 +829,12 @@ function createApp(db, opts = {}) {
         const row=contracts.find(+detail[1]);
         if(!contracts.visible(user,row) || req.method!=="GET")return forbidden();
         const deal=row.deal_id && deals.get(row.deal_id);
+        const state=work.model(user,"contract",row),snapshot=ledger.read(row);
+        state.proposal=require("./reschedule").preview(demoMode,row,state,snapshot);
+        state.ownerId=row.owner_id;
         return H.send(res,200,contractView.page(user,clients.get(row.client_id),{
           row,items:contracts.items(row.id),deal:user.visible(deal)?deal:null,
-          work:work.model(user,"contract",row),demo:user.demo,ledger:ledger.read(row),back:url.searchParams.get("back"),write:canLoad(user,row)
+          work:state,demo:user.demo,ledger:snapshot,back:url.searchParams.get("back"),write:canLoad(user,row)
         }));
       }
       const values=req.method==="POST"?await H.readForm(req):null;

@@ -12,10 +12,10 @@ const steps={
 const columns={debt:"Переговоры",restructure:"Реструктуризация",claim:"Претензионная работа",recovery:"Изъятие имущества"};
 function current(events,route){
   if(route?.kind!=="accept")return null;
-  const event=events.find(e=>e.id>route.id&&e.kind==="progress");
-  if(!event)return null;
+  const event=events.find(e=>e.id>route.id&&["progress","reschedule"].includes(e.kind));
+  if(!event||event.kind==="reschedule")return null;
   const [col,label,next]=steps[event.category];
-  return {col,label,next,due:event.due,at:event.at};
+  return {step:event.category,col,label,next,due:event.due,at:event.at};
 }
 function fields(){
   const options=Object.entries(columns).map(([col,title])=>
@@ -43,7 +43,7 @@ function waiting(db,u,work,ledger){
   return rows.map(c=>{
     const l=ledger.read(c,undefined,true),s=work.state(u,"contract",c,l);
     return {col:"external",unit:"СПА",waiting:true,title:"Договор № "+c.number,who:c.specialist,
-      action:l.overdue?(s.progress?.label||"Принят в СПА"):"Погашено · ожидается возврат",
+      action:l.overdue?(s.progress?.label||"Принят в СПА"):s.rescheduled?"График изменён · ожидается возврат":"Погашено · ожидается возврат",
       due:l.overdue?s.progress?.due:null,at:s.progress?.at||s.route.at};
   });
 }

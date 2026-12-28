@@ -32,11 +32,12 @@ function panel(s){
   return `<section class="panel wide svc" id="work"><h2>${s.type==="client"?"Задачи клиента":"Сопровождение"}</h2>
     ${s.owner?`<p>Ответственный · ${esc(s.owner)}${s.status==="pending"?" · ожидает приёма в СПА":s.status==="accepted"?" · в работе СПА":s.needs?" · нужно связаться с клиентом":""}</p>`:""}
     ${s.overdue?`<p><b>Долг ${money(s.overdue)}</b> · ${s.dpd} дн. просрочки</p>`:""}
-    ${s.status==="accepted"&&s.overdue?`<p><b>${s.progress?esc(s.progress.label):"Переговоры"}</b>${s.progress?`<br>${esc(s.progress.next)} · до ${date(s.progress.due)}`:""}</p>`:""}
-    ${s.route?.kind==="return"?"<p>Договор возвращён из СПА после погашения просрочки.</p>":""}
+    ${s.status==="accepted"&&s.overdue?`<p><b>${s.progress?esc(s.progress.label):"Переговоры"}</b>${s.progress?`<br>${s.proposal?"Срок сверки":esc(s.progress.next)} · до ${date(s.progress.due)}`:""}</p>`:""}
+    ${require("./reschedule").panel(s,money,date)}
+    ${s.route?.kind==="return"?`<p>Договор возвращён из СПА. ${esc(s.route.note)}</p>`:""}
     ${s.events[0]?.kind==="cancelReferral"?`<p>Направление в СПА снято. ${esc(s.events[0].note)}.</p>`:""}
-    ${s.assigned&&s.status==="normal"&&s.next&&!s.overdue?`<p>Ближайший платёж · ${date(s.next.due)} · <b>${money(s.next.remaining)}</b></p>`:""}
-    ${s.actions.includes("return")&&!s.recipient?"<p>Прежний специалист недоступен. Для возврата нужен действующий специалист мониторинга.</p>":s.actions.includes("return")?`<p>Просрочка погашена. Договор снова будет сопровождать <b>${esc(s.recipient||"прежний ответственный")}</b>.</p>`:""}
+    ${(s.assigned||s.route?.kind==="return")&&s.status==="normal"&&s.next&&!s.overdue?`<p>Ближайший платёж · ${date(s.next.due)} · <b>${money(s.next.remaining)}</b></p>`:""}
+    ${s.actions.includes("return")&&!s.recipient?"<p>Прежний специалист недоступен. Для возврата нужен действующий специалист мониторинга.</p>":s.actions.includes("return")?`<p>${s.rescheduled?"По новому графику просрочки нет.":"Просрочка погашена."} Договор снова будет сопровождать <b>${esc(s.recipient||"прежний ответственный")}</b>.</p>`:""}
     ${s.status==="pending"?`<p>Основание направления · ${esc(s.route.note)}</p>`:""}
     ${s.open.map(p=>`<p><b>${p.due<today()?"Срок обещания истёк":"Обещание до"} ${date(p.due)}</b><br>Осталось ${money(p.left)} из ${money(p.amount)}</p>`).join("")}
     ${s.open.length>1?"<p class='muted'>Оплаты засчитываются по порядку записи обещаний.</p>":""}

@@ -25,7 +25,7 @@ function allocate(events,paid){
   });
 }
 const spa=require("./spa-progress");
-const titles={progress:"Результат СПА",cancelReferral:"Направление в СПА снято автоматически",...approval.titles,reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
+const titles={reschedule:"Новый график",progress:"Результат СПА",cancelReferral:"Направление в СПА снято автоматически",...approval.titles,reply:"Ответ менеджера",withdraw:"Запрос отозван",ack:"Заключение рассмотрено",request:"Запрос заключения",task:"Поручение",complete:"Выполнено",contact:"Контакт",promise:"Обещание оплаты",refer:"Направлен в СПА",accept:"Принят в СПА",return:"Возвращён в сопровождение",review:"Заключение",clarify:"Требуется уточнение",assign:"Передан в мониторинг"};
 const subject={client:"client_id",contract:"contract_id",deal:"deal_id"};
 function servicing(db,contracts,ledger,org,deals,clientVisible){
   db.exec(`CREATE TABLE IF NOT EXISTS work_events(
@@ -135,7 +135,8 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     if(canTask&&jobs.some(j=>u.full||j.owner===u.id))actions.push("complete");
     const monitors=actions.includes("return")?people("monitor").filter(a=>a.id!==row.owner_id):[];
     const recipient=monitors.find(a=>a.id===route?.previous_owner)?.name;
-    return {progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
+    const rescheduled=contract&&route?.kind==="accept"&&events.some(e=>e.id>route.id&&e.kind==="reschedule");
+    return {rescheduled,progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
     db.exec("BEGIN IMMEDIATE");
@@ -204,7 +205,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
         check(db.prepare("UPDATE contracts SET owner_id=? WHERE id=? AND owner_id=?").run(owner,row.id,row.owner_id).changes===1,"Владелец изменился.",409);
       }
       const inserted=db.prepare(`INSERT INTO work_events(${subject[type]},kind,note,due,amount,paid,episode,actor,employee,owner,previous_owner,at,prior,token)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,kind==="return"&&!note?"Просрочка погашена":note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.id,kind,kind==="return"&&!note?(s.rescheduled?"Новый график · просрочки нет":"Просрочка погашена"):note,deadline,amount,l?.paid??null,l?.oldest||null,u.actorId,u.id,owner,row.owner_id??null,Date.now(),prior,f.token);
       if(type!=="deal")tracker.after(db,u,type,row,f,s,inserted.lastInsertRowid);
       if(kind==="route")plan.assign(db,details.values[5],f,people("analyst"));
       if(details)db.prepare("INSERT INTO approval_details VALUES(?,?,?,?,?,?,?)").run(inserted.lastInsertRowid,...details.values);
@@ -228,7 +229,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
       if(s.start)item("Передать в мониторинг",c.owner_id,null,"service");
       else if(s.assigned&&s.status==="normal"&&!l.version)
         add(label,"/contracts/"+c.id+"#payments","Проверить поступление графика",c.owner_id,null,"service");
-      else if(s.assigned&&s.status==="normal"&&l.next&&!l.overdue)
+      else if((s.assigned||s.route?.kind==="return")&&s.status==="normal"&&l.next&&!l.overdue)
         add(label,"/contracts/"+c.id+"#payments","Проверить платёж · "+money(l.next.remaining),c.owner_id,l.next.due,"payment");
       if(s.status==="pending")item(u.id===s.route.owner||u.full?"Подтвердить приём в СПА · "+money(l.overdue):"Ожидает приёма в СПА",s.route.owner);
       else if(s.status==="accepted"){
