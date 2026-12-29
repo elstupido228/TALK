@@ -1436,6 +1436,9 @@ test("Стенд — контроль по исходному сроку, КПА
   for(const path of [routes,kpa])assert.doesNotMatch((await req(path)).text,/Учебная заявка|Получить акт сверки/);
   await view(4);
   assert.match((await req(routes+"?state=mine")).text,/Учебная заявка/);
+  assert.equal((await req("/clients/5")).code,403);
+  for(const path of [kpa,"/tasks?all=1","/clients","/deals/"+latest.deal,"/check?inn=0000000001"])
+    assert.doesNotMatch((await req(path)).text,/Получить акт сверки|href="[/]clients[/]5(?:#|")/);
   assert.match((await req("/deals/"+latest.deal)).text,/Запросить уточнение|Уточнение|Запросить данные|Уточнить/);
   await view(2);
   const late=await req(ctl+"?metric=late&group=kpa");

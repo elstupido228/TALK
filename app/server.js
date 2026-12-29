@@ -149,7 +149,8 @@ function createApp(db, opts = {}) {
     if(!u.limited)return !write || u.permits("edit");
     const linked=deals.byClient(c.id);
     return write ? linked.length>0 && linked.every(d=>u.permits("edit",d)) :
-      linked.some(u.visible) || contracts.list(u,c.id).length>0 || ownership.sees(u,c);
+      // Запрос заключения открывает только сделку. Для общей истории клиента нужно собственное основание.
+      linked.some(d=>u.permits("read",d)) || contracts.list(u,c.id).length>0 || ownership.sees(u,c);
   };
   const canLaunch=(u,c)=>{
     if(!c||!u.permits("edit"))return false;
@@ -280,7 +281,7 @@ function createApp(db, opts = {}) {
     const classes = client?.fin?.data?.reports?.length ? annualClasses(client.fin.data) : [];
     const documents=files.byDeal(deal.id);
     const basis=require("./underwriting").evidence(deal,client,classes,documents);
-    return { phase:boards.phase(db,deal.id),pause:tracker.pause(deal.id),canPause:deal.owner_id===user.id&&user.permits("edit",deal)&&!work.outstanding(deal.id), work:{...work.model(user,"deal",deal),...basis},deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)).map(t=>({...t,paused:tracker.isPause(t.id)})), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files:documents };
+    return { phase:boards.phase(db,deal.id),pause:tracker.pause(deal.id),canPause:deal.owner_id===user.id&&user.permits("edit",deal)&&!work.outstanding(deal.id), work:{...work.model(user,"deal",deal),...basis},deal, events: deals.events(deal.id), canEdit: user.permits("edit",deal), canTransfer:user.permits("transfer",deal), owners:editors(user,"transfer"), canTask:user.permits("tasks",deal), client, classes, clientRec: deal.client_id && accessibleClient(user,{id:deal.client_id}) ? clients.get(deal.client_id) : null, tasks: tasks.byDeal(deal.id).filter(t=>user.taskVisible(t,deal)).map(t=>({...t,paused:tracker.isPause(t.id)})), users: taskEditors(user,deal), sale:salesInfo.get(deal.id), saleVisible:contracts.visible(user,contracts.find(salesInfo.get(deal.id)?.id||-1)), user, files:documents };
   }
 
   async function launchDeal(user, f, selected) {
