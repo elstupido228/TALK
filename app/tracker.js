@@ -198,10 +198,14 @@ function create(db,work,deals,contracts,tasks,clients,ews){
   function timeline(u,c){
     const rows=[];
     const append=(ts,who,text,path)=>rows.push({ts,who,text,path});
+    const visible=new Set();
     const add=(type,id,path)=>{
+      visible.add(type+":"+id);
       for(const e of work.history(type,id)){
+        visible.add("job:"+e.id);
+        for(const change of e.changes||[])append(change.at,e.name,"Уточнение · "+change.detail+" · "+change.reason,path.split("#")[0]+"#result-"+e.id);
         const title=require("./servicing").titles[e.kind];
-        append(e.at,e.name,[title,e.ref?"КПА "+e.ref:"",e.note,e.amount?require("./servicing").money(e.amount):"",e.due?day(e.due):""].filter(Boolean).join(" · "),path);
+        append(e.at,e.name,[title,e.ref?"КПА "+e.ref:"",e.initialRecipient,e.original??e.note,e.amount?require("./servicing").money(e.amount):"",e.due?day(e.due):""].filter(Boolean).join(" · "),path);
       }
     };
     add("client",c.id,"/clients/"+c.id+"#work");
@@ -214,6 +218,12 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       const path="/deals/"+d.id;
       for(const e of deals.events(d.id))append(e.at,e.user_name,e.text,path);
       add("deal",d.id,path);
+    }
+    for(const h of all(`SELECT h.items,h.mode,h.at,a.name author,s.name src,r.name dest FROM handovers h
+        JOIN users a ON a.id=h.employee JOIN users s ON s.id=h.source JOIN users r ON r.id=h.recipient`)){
+      if(!JSON.parse(h.items).some(key=>visible.has(key)))continue;
+      const label=({cover:"Замещение",return:"Возврат дел",move:"Передача дел"})[h.mode];
+      append(h.at,h.author,label+" · "+h.src+" → "+h.dest,"#history");
     }
     for(const e of all("SELECT i.*,u.name FROM investments i JOIN users u ON u.id=i.employee WHERE i.client=?",c.id))append(e.at,e.name,e.title,"#news-"+e.id);
     if(deals.byClient(c.id).some(d=>u.visible(d)&&u.permits("portfolio",d)))for(const e of all("SELECT r.*,u.name FROM risk_checks r JOIN users u ON u.id=r.employee WHERE r.client=?",c.id))append(e.at,e.name,e.signal+" · "+e.result,"#history");

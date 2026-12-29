@@ -32,8 +32,8 @@ const CSS = `
 @media (prefers-color-scheme:dark){.sh{--sh-bg:#101614;--sh-side:#171F1C;--sh-ink:#E4EBE7;--sh-muted:#9AA8A1;--sh-line:#2C3833;--sh-accent:#5DBB8E;--sh-accent-soft:#1D3329;--sh-warn:#E3AE55;--sh-warn-soft:#352812}}
 .sh-side{position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:16px 12px;background:var(--sh-side);border-right:1px solid var(--sh-line);
   font:14px/1.4 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--sh-ink)}
-.sh-brand{display:block;padding:4px 8px 12px;color:var(--sh-ink);text-decoration:none;font-weight:600;line-height:1.25}
-.sh-brand small{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;color:var(--sh-warn);background:var(--sh-warn-soft);padding:1px 6px;border-radius:4px}
+.sh-brand{display:block;min-height:44px;padding:4px 8px 12px;color:var(--sh-ink);text-decoration:none;font-weight:600;line-height:1.25}
+.sh-brand small{display:inline-block;margin-top:4px;font-size:14px;font-weight:600;color:var(--sh-warn);background:var(--sh-warn-soft);padding:1px 6px;border-radius:4px}
 .sh-nav{display:flex;flex-direction:column;gap:2px}
 .sh-nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--sh-ink);text-decoration:none}
 .sh-nav a:hover{background:var(--sh-bg)}
@@ -43,10 +43,11 @@ const CSS = `
 .sh-cap{margin:14px 10px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--sh-muted)}
 .sh-user{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--sh-line);font-size:14px;color:var(--sh-muted)}
 .sh-user b{display:block;color:var(--sh-ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sh-user button{margin-top:8px;font:inherit;font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid var(--sh-line);background:transparent;color:var(--sh-ink);cursor:pointer}
+.sh-user button{margin-top:8px;font:inherit;font-size:14px;padding:5px 12px;border-radius:6px;border:1px solid var(--sh-line);background:transparent;color:var(--sh-ink);cursor:pointer}
 .sh-main{min-width:0}
 .sh :focus-visible{outline:2px solid var(--sh-accent);outline-offset:2px}
-.sh-search{margin:0 0 8px}.sh-search input{width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--sh-line);border-radius:8px;background:var(--sh-bg);color:var(--sh-ink)}
+.sh-search input::placeholder{color:var(--sh-muted);opacity:1}
+.sh-search{margin:0 0 8px}.sh-search input{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--sh-line);border-radius:8px;background:var(--sh-bg);color:var(--sh-ink)}
 .sh-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .sh-toggle,.sh-burger{display:none}
 @media (max-width:900px){

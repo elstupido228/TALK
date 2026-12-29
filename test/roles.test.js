@@ -131,10 +131,15 @@ test("Два договора, два предмета, новая заявка 
   await req("/roles",{op:"view",assignment:east.id});
   const post=f=>req("/clients/3/contracts",f);
   const f={number:"Д-1",signed:"2025-12-10",deal:"3",items:"Тягач\nПрицеп",amount:"4000000,01"};
+  assert.equal(one("SELECT count(*) n FROM contracts").n,0);
+  assert.equal((await post({...f,signed:""})).code,400);
+  assert.equal(one("SELECT count(*) n FROM contracts").n,0);
   assert.equal((await post({...f,amount:"0"})).code,400);
   assert.equal((await post({...f,signed:"2025-02-29"})).code,400);
   assert.equal((await post(f)).code,303);
   assert.equal((await post(f)).code,303);
+  assert.equal(one("SELECT count(*) n FROM contracts").n,1);
+  assert.equal(one("SELECT count(*) n FROM deals").n,sales);
   assert.equal((await post({...f,deal:"none"})).code,303);
   assert.equal((await post({...f,amount:"200"})).code,409);
   assert.equal((await post({...f,number:"Д-2",deal:"none",amount:"100",items:"Кран"})).code,303);
@@ -1003,8 +1008,25 @@ test("Руководитель поручает работу по клиенту
     const finish={kind:"complete",prior:id,last:id,note:"Готово "+path,owner:""};
     assert.equal((await send(finish)).code,403);
     await view(1);
+    if(version){
+      const sale=one("SELECT id FROM deals WHERE client_id=?",client);
+      db.prepare("UPDATE contracts SET deal_id=? WHERE id=3").run(sale.id);
+      db.prepare("UPDATE deals SET archived_at=1 WHERE id=?").run(sale.id);
+      assert.equal((await req(path)).code,200);
+      assert.equal(one("SELECT contract_id FROM work_events WHERE id=? AND deal_id IS NULL AND client_id IS NULL",id).contract_id,3);
+    }
     assert.ok((await req("/tasks")).text.includes("Сверка "+path));
     assert.equal((await send(finish)).code,303);
+    if(version){
+      const event=one("SELECT id FROM work_events WHERE prior=?",id).id;
+      const correction={kind:"correct",event,previous:"0",detail:"Проверены оба акта",reason:"Уточнён состав"};
+      db.prepare("INSERT INTO grants VALUES(?, 'tasks',0)").run("staff:"+owner);
+      assert.equal((await req(path+"/work",correction)).code,403);
+      db.prepare("DELETE FROM grants WHERE subject=?").run("staff:"+owner);
+      assert.equal((await req(path+"/work",correction)).code,303);
+      assert.equal(one("SELECT count(*) n FROM work_corrections WHERE event=?",event).n,1);
+      assert.match((await req(path)).text,/Проверены оба акта/);
+    }
     await view(2);
     assert.ok((await req("/tasks?all=1&employee="+owner)).text.includes("Готово "+path));
     assert.ok(!(await req("/tasks")).text.includes("Готово "+path));
@@ -1112,12 +1134,19 @@ test("Замещение · область руководителя, отзыв,
   const client=one("select employee||':'||unit v from assignments where id=1").v;
   assert.equal((await req("/clients/5/manager",{manager:client,version:0})).code,303);
   db.prepare("INSERT INTO tasks(deal_id,text,due,assignee_id,created_by,created_at) VALUES(5,'Сверить акт','2027-01-01',?,?,1)").run(from,from);
+  db.prepare("INSERT INTO work_events(client_id,kind,note,due,actor,employee,owner,at,token) VALUES(5,'task','Сверить оригинал','2027-01-03',?,?,?,1,'original')").run(from,from,from);
   const v=await packet(key,to);
   assert.ok(v.version);
   db.prepare("INSERT INTO grants VALUES(?, 'tasks',0)").run("staff:"+to);
   assert.equal((await req("/handover",v)).code,409);
   db.prepare("DELETE FROM grants WHERE subject=?").run("staff:"+to);
-  assert.equal((await req("/handover",v)).code,303);
+  const concurrent=await Promise.all([req("/handover",v),req("/handover",v)]);
+  assert.deepEqual(concurrent.map(r=>r.code).sort(),[303,409]);
+  assert.equal(one("SELECT count(*) n FROM handovers").n,1);
+  const history=(await req("/clients/5")).text;
+  assert.match(history,/Замещение · /);
+  assert.match(history,/→ Анна Демо · После передачи:/);
+  assert.equal(one("SELECT owner FROM work_events WHERE token='original'").owner,to);
   assert.equal((await req("/handover",v)).code,409);
   assert.equal(one("SELECT owner_id FROM deals WHERE id=5").owner_id,to);
   await view(9);
@@ -1306,6 +1335,20 @@ test("Трекер · отдельное право КПА, видимость �
   await view(2);
   assert.match((await req("/clients/5")).text,/Акт получен/);
   assert.match((await req("/tasks?all=1&group=kpa")).text,/Акт получен/);
+  const path="/clients/5/work";
+  await view(1);
+  const event=(await req("/clients/5")).text.match(/name="event" value="(\d+)"/)?.[1];
+  assert.ok(event);
+  const form={kind:"correct",previous:"0",event,detail:"Акт от 15 марта",reason:"Уточнена дата"};
+  await view(2);
+  assert.equal((await req(path,form)).code,403);
+  await view(1);
+  assert.equal((await req(path,{...form,reason:""})).code,400);
+  const pair=await Promise.all([req(path,form),req(path,{...form,detail:"Акт от 16 марта"})]);
+  assert.deepEqual(pair.map(r=>r.code).sort(),[303,409]);
+  await view(2);
+  assert.match((await req("/clients/5")).text,/Исходный результат · [^<]*Акт получен/);
+  assert.match((await req("/tasks?all=1&group=kpa")).text,/Акт от 1[56] марта/);
 });
 test("Трекер · сигнал модели только в области сотрудника, без дублей",async t=>{
   const {login}=await setup(t,true),req=await login();

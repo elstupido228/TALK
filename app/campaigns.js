@@ -31,7 +31,7 @@ function store(db,org,accessible,selection){
   // Одна строка на клиента, даже если понадобились несколько попыток.
   function reports(u){
     const events=db.prepare(`SELECT t.id,t.client_id,t.owner,t.note,t.due,t.employee,t.at,tc.answers,
-      c.name,m.name AS manager,r.note AS result,r.at AS finished,rc.category AS outcome
+      c.name,m.name AS manager,${require("./corrections").resultSQL} AS result,r.at AS finished,rc.category AS outcome
       FROM task_context tc JOIN work_events t ON t.id=tc.event JOIN clients c ON c.id=t.client_id
       JOIN users m ON m.id=t.owner LEFT JOIN work_events r ON r.prior=t.id
       LEFT JOIN task_context rc ON rc.event=r.id WHERE tc.category='campaign' ORDER BY t.id`).all();

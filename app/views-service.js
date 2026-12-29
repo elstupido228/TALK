@@ -63,7 +63,7 @@ function panel(s){
     ${s.actions.includes("progress")?form("progress"):""}
     ${s.actions.includes("contact")?form("outcome"):""}${s.actions.filter(k=>k!=="progress").map(form).join("")}
     ${s.type==="contract"&&s.events.length?`<details><summary>История сопровождения · ${s.events.length}</summary>`:""}
-    ${s.events.map(e=>`<div class="svc-log"><b>${titles[e.kind]}</b> ${e.amount?money(e.amount):""} ${e.due?"до "+date(e.due):""} ${e.ref?"КПА "+esc(e.ref)+" · ":""}${esc(e.note)}${e.kind==="promise"&&!s.open.some(p=>p.id===e.id)?" · исполнено":""}
-    <div class="muted">${esc(e.name||"Сотрудник")}${e.recipient&&e.owner!==e.employee?" → "+esc(e.recipient):""} · ${new Date(e.at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})}</div></div>`).join("")}${s.type==="contract"&&s.events.length?"</details>":""}</section>`;
+    ${s.events.map(e=>`<div class="svc-log" id="result-${e.id}"><b>${titles[e.kind]}</b> ${e.amount?money(e.amount):""} ${e.due?"до "+date(e.due):""} ${e.ref?"КПА "+esc(e.ref)+" · ":""}${esc(e.note)}${e.kind==="promise"&&!s.open.some(p=>p.id===e.id)?" · исполнено":""}
+    <div class="muted">${esc(e.name||"Сотрудник")}${e.initialRecipient?" → "+esc(e.initialRecipient)+" · После передачи: "+esc(e.recipient):e.recipient&&e.owner!==e.employee?" → "+esc(e.recipient):""} · ${new Date(e.at).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})}</div>${require("./corrections").panel(s,e)}</div>`).join("")}${s.type==="contract"&&s.events.length?"</details>":""}</section>`;
 }
 module.exports={panel};

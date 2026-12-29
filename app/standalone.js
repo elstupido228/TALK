@@ -31,6 +31,12 @@ ${fragment.slice(0, cut)}
 <style>
 [hidden]{display:none!important} /* как в исходной обёртке test_page.py: атрибут hidden сильнее display в стилях модуля */
 body{margin:0}
+.sh-main>.inline-form button{font:inherit;min-height:44px;color:var(--sh-ink);background:var(--sh-side);border:1px solid var(--sh-line);border-radius:8px}
+.sh-main :is(.seg button,.btn,.explain summary,.cell-link,.th-sort,select){font-size:14px}
+@media(max-width:600px){
+  .sh-main :is(.seg button,.btn,.explain summary,.cell-link,.th-sort,select,input.t){min-height:44px;min-width:44px}
+  .sh-main .seg{flex-wrap:wrap}
+}
 </style>
 </head>
 <body>

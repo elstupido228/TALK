@@ -45,7 +45,10 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   const tracker=require("./tracker");tracker.start(db);
   const all=(sql,...p)=>db.prepare(sql).all(...p);
   const get=(sql,...p)=>db.prepare(sql).get(...p);
-  const history=(type,id)=>all(`SELECT w.*,tc.category,tc.ref,tc.answers,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision,p.department,p.result,p.authority,p.reference,p.decided,p.review_id FROM work_events w LEFT JOIN task_context tc ON tc.event=w.id LEFT JOIN approval_details p ON p.event_id=w.id LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id);
+  const corrections=require("./corrections");
+  corrections.init(db);
+  const history=(type,id)=>corrections.decorate(db,all(`SELECT w.*,(SELECT first.name FROM handovers h JOIN users first ON first.id=h.source
+    JOIN json_each(h.items) item WHERE item.value='job:'||w.id ORDER BY h.id LIMIT 1) AS initialRecipient,tc.category,tc.ref,tc.answers,u.name,r.name AS recipient,v.recommendation,v.conditions,v.evidence,v.revision,p.department,p.result,p.authority,p.reference,p.decided,p.review_id FROM work_events w LEFT JOIN task_context tc ON tc.event=w.id LEFT JOIN approval_details p ON p.event_id=w.id LEFT JOIN review_details v ON v.event_id=w.id JOIN users u ON u.id=w.employee LEFT JOIN users r ON r.id=w.owner WHERE w.${subject[type]}=? ORDER BY w.id DESC`,id));
   const people=role=>all("SELECT DISTINCT u.id,u.name FROM assignments a JOIN users u ON u.id=a.employee WHERE a.role=? AND a.start<=? AND a.end>=? AND u.disabled=0 ORDER BY u.name",role,today(),today()).filter(a=>{
     const recipient=org.context(a),target={owner_id:a.id,stage:"monitoring"};
     return recipient.permits(role==="analyst"?"review":"tasks",target) &&
@@ -297,7 +300,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
   }
   function completed(u){
     const records=all(`SELECT tc.category,tc.ref,t.due AS original_due,t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
-        r.note AS result,r.at AS done_at,r.kind,r.amount,r.due,r.employee,b.name AS author,
+        ${corrections.resultSQL} AS result,r.at AS done_at,r.kind,r.amount,r.due,r.employee,b.name AS author,
         t.client_id,t.contract_id,c.name,k.number,k.owner_id
       FROM work_events t JOIN work_events r ON r.prior=t.id LEFT JOIN task_context tc ON tc.event=t.id
       JOIN users a ON a.id=t.owner JOIN users b ON b.id=r.employee

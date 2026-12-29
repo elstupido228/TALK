@@ -876,10 +876,17 @@ function createApp(db, opts = {}) {
     if(action && req.method==="POST"){
       if(!user || !can(user,"pages.view"))return forbidden();
       const f=await H.readForm(req), type=action[1].slice(0,-1),id=Number(action[2]);
+      const currentUser=org.context(auth.userByToken(token),token);
+      if(!currentUser||currentUser.id!==user.id||!can(currentUser,"pages.view"))return forbidden();
       const row=type==="contract"?contracts.find(id):type==="deal"?deals.get(id):clients.get(id);
       if(!row || !(type==="contract"?contracts.visible(user,row):type==="deal"?user.visible(row):accessibleClient(user,row)))return forbidden();
       const path="/"+action[1]+"/"+id;
       try{
+        if(action[3]==="work"&&f.kind==="correct"){
+          if(type==="deal"||!(type==="contract"?contracts.visible(currentUser,row):accessibleClient(currentUser,row)))return forbidden();
+          require("./corrections").save(db,currentUser,work.model(currentUser,type,row),f);
+          return done(res,path+"#result-"+Number(f.event),"Уточнение сохранено.");
+        }
         if(action[3]==="reschedule"){
           if(type!=="contract"||!demoMode)return forbidden();
           require("./reschedule").apply({db,ledger,work,demo:demoMode},row,user,f);

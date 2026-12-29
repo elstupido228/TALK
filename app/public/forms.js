@@ -265,7 +265,7 @@
     const restore = () => { buttons.forEach((x) => (x.disabled = false)); if (b?.dataset.label) b.textContent = b.dataset.label; f.removeAttribute("aria-busy"); };
     try {
       const r = await fetch(f.action, { method: "POST", body, signal: ctl.signal });
-      if (r.redirected) { forget(f); leaving = true; if (f.dataset.snapshot && r.url.split("#")[0] === location.href.split("#")[0]) { if(f.closest("#work"))location.hash="work"; else if(f.closest("#investments"))location.hash=new URL(r.url).hash||"investments"; location.reload(); } else location.href = r.url; return; }
+      if (r.redirected) { forget(f); leaving = true; if (f.dataset.snapshot && r.url.split("#")[0] === location.href.split("#")[0]) { if(f.closest(".correction"))location.hash="result-"+f.elements.event.value; else if(f.closest("#work"))location.hash="work"; else if(f.closest("#investments"))location.hash=new URL(r.url).hash||"investments"; location.reload(); } else location.href = r.url; return; }
       if (r.headers.has("X-Work-Error")) { restore(); return netError(f,decodeURIComponent(r.headers.get("X-Work-Error"))); }
       if (r.status >= 500) { restore(); return netError(f, `Сервер ответил ошибкой (${r.status}) — изменения не сохранены. Введённое осталось в форме, повторите отправку.`); }
       // ответ с ошибкой ввода, конфликтом или отказом в доступе — новое содержимое страницы, адрес прежний
@@ -323,6 +323,10 @@
 
   // Ссылка с якорем на свёрнутую форму (/#new из карточки клиента, проверки по ИНН, списка) — раскрыть её
   const target = location.hash && document.getElementById(location.hash.slice(1));
+  if (target && target.matches(".svc-log")) {
+    for(let p=target.parentElement;p;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;
+    target.scrollIntoView({block:"center"});
+  }
   if (target?.tagName === "DETAILS") { target.open = true; target.querySelector("input:not([type=hidden]), select, textarea")?.focus(); }
 
   addEventListener("beforeunload", (e) => { if (dirty.size && !leaving) { e.preventDefault(); e.returnValue = ""; } });
