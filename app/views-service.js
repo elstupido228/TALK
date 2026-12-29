@@ -43,14 +43,18 @@ function panel(s){
     ${s.status==="pending"?`<p>Основание направления · ${esc(s.route.note)}</p>`:""}
     ${s.open.map(p=>`<p><b>${p.due<today()?"Срок обещания истёк":"Обещание до"} ${date(p.due)}</b><br>Осталось ${money(p.left)} из ${money(p.amount)}</p>`).join("")}
     ${s.open.length>1?"<p class='muted'>Оплаты засчитываются по порядку записи обещаний.</p>":""}
-    ${s.kpa&&s.actions.includes("task")?`<details class="tracker"><summary>Зарегистрировать поручение КПА</summary>
-      <form class="ct-form" method="post" action="/clients/${s.id}/work" data-draft data-snapshot="kpa-${s.employee}">
+    ${s.kpa&&s.actions.includes("task")?`<details class="tracker" id="kpa" ${s.decision?"open":""}><summary>Зарегистрировать поручение КПА</summary>
+      <form class="ct-form" method="post" action="/clients/${s.id}/work" data-draft data-kpa data-snapshot="kpa-${s.employee}-${s.events[0]?.id||0}-${esc(s.decision||"")}">
       <input type="hidden" name="token" value="${randomUUID()}"><input type="hidden" name="version" value="0">
       <input type="hidden" name="last" value="${s.events[0]?.id||0}"><input type="hidden" name="kind" value="task"><input type="hidden" name="category" value="kpa">
-      <label>Номер и дата решения<input name="reference" maxlength="100" required></label>
+      <label>Номер и дата решения<input name="reference" maxlength="100" required value="${esc(s.decision||"")}"></label>
+      <input type="hidden" name="batch" value="1">
+      <fieldset class="kpa-part"><legend>Поручение 1</legend>
       <label>Поручение<textarea name="note" required maxlength="500"></textarea></label>
       <label>Исполнитель<select name="owner" required><option value="">Выберите сотрудника</option><option value="${s.employee}">Я</option>${s.taskPeople.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>
-      <label>Срок решения<input type="date" name="due" min="${today()}" required></label><button class="btn primary">Назначить поручение</button></form></details>`:""}
+      <label>Срок решения<input type="date" name="due" min="${today()}" required></label></fieldset>
+      <button type="button" data-more>Добавить поручение</button>
+      <button class="btn primary" data-assign>Назначить поручение</button></form></details>`:""}
     ${s.type==="client"&&s.events.some(e=>e.category==="kpa")?`<details class="tracker"><summary>Исполнение решений КПА</summary>${s.events.filter(e=>e.category==="kpa").map(e=>{
       const response=s.events.find(r=>r.prior===e.id);
       return `<p><b>${esc(e.ref)}</b> · ${esc(e.recipient)} · до ${date(e.due)}<br>${esc(e.note)}<br>${response?"Итог · "+esc(response.note):"В работе"}</p>`;

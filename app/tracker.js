@@ -161,7 +161,7 @@ function create(db,work,deals,contracts,tasks,clients,ews){
       if(t.deal_id&&t.canToggle)t.job="sale-"+t.id;
       const ctx=t.job?.startsWith("job-")&&one("SELECT * FROM task_context WHERE event=?",+t.job.slice(4));
       if(ctx?.category==="campaign"){t.group="sales";t.campaign=true;}
-      if(ctx?.category==="kpa"){t.group="kpa";t.text="КПА "+ctx.ref+" · "+t.text;}
+      if(ctx?.category==="kpa"){t.group="kpa";t.ref=ctx.ref;t.text="КПА "+ctx.ref+" · "+t.text;}
       t.group??=t.deal_id||t.href?.startsWith("/deals/")?"sales":t.kind==="task"?"other":"debt";
       t.assignee_name??=names.get(t.assignee_id);
       if(t.kind==="promise"&&t.due<today())t.text="Нарушено обещание · "+t.text;

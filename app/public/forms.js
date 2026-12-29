@@ -161,6 +161,36 @@
     const flash = document.cookie.match(/(?:^|; )flash=([^;]*)/);
     if (flash) { document.cookie = "flash=; Path=/; Max-Age=0; SameSite=Lax"; toast(decodeURIComponent(flash[1])); }
 
+    for(const f of root.querySelectorAll("[data-kpa]")){
+      const add=f.querySelector("[data-more]"),first=f.querySelector("fieldset");
+      function sync(){
+        const rows=f.querySelectorAll("fieldset");
+        rows.forEach((row,i)=>{
+          row.querySelector("legend").textContent="Поручение "+(i+1);
+          for(const input of fields(row))input.name=input.name.replace(/\d+$/,"")+(i||"");
+        });
+        f.elements.batch.value=rows.length;
+        add.disabled=rows.length>=12;
+        f.querySelector("[data-assign]").textContent=rows.length===1?"Назначить поручение":"Назначить все · "+rows.length;
+      }
+      function append(){
+        const row=first.cloneNode(true);
+        for(const input of fields(row))input.value="";
+        const remove=document.createElement("button");
+        remove.type="button";remove.textContent="Убрать поручение";
+        remove.onclick=()=>{
+          if(fields(row).some(i=>i.value)&&!confirm("Убрать заполненное поручение?"))return;
+          row.remove();sync();add.focus();f.dispatchEvent(new Event("input",{bubbles:true}));
+        };
+        row.append(remove);add.before(row);sync();
+        return row;
+      }
+      add.onclick=()=>append().querySelector("textarea").focus();
+      try{
+        const values=JSON.parse(sessionStorage.getItem(draftKey(f))||"{}");
+        for(let i=1;i<12&&("note"+i) in values;i++)append();
+      }catch{}
+    }
     root.querySelectorAll("form[data-draft]").forEach((f) => {
       // после ответа с ошибкой в форме уже введённые значения — они не сохранены
       const fromServer = !!f.querySelector('[aria-invalid="true"]') || !!f.closest("details")?.querySelector('[role="alert"]');

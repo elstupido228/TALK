@@ -77,7 +77,9 @@ function tasksPage(user,m){
   const matches=t=>(!employee||t.assignee_id===employee)&&(!selected||t.group===selected);
   const focus=m.url.searchParams.get("run");
   const current=focus&&m.tasks.find(t=>t.job===focus&&matches(t));
-  const panel=current&&m.tracker.panel(user,current,back);
+  const from=m.url.searchParams.get("from")||"";
+  const returnTo=/^\/tasks\/(control|decisions)(?:\?[^#]*)?$/.test(from)?from:back;
+  const panel=current&&m.tracker.panel(user,current,returnTo);
   const people=new Map();
   if(!m.mine&&!employee&&(user.full||user.permits("transfer")||user.hasRole("sales"))){
     for(const t of m.tasks.filter(matches)){
@@ -93,6 +95,7 @@ function tasksPage(user,m){
   const list=urgent.length?visible.filter(t=>!urgent.includes(t)):visible,done=m.done.filter(matches).slice(0,50);
   const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
   return layout({title:"Задачи",user,active:"tasks",body:`<div class="head-row"><h1>Задачи</h1>${user.permits("manage")?'<a class="btn" href="/tasks/rules">Правила трекера</a>':""}${require("./campaigns").allowed(user)?'<a class="btn" href="/campaigns">Групповые задачи</a>':""}</div>
+<nav class="ctl-tabs" aria-label="Рабочие очереди">${require("./control").lead(user)?'<a href="/tasks/control">Контроль исполнения</a>':""}<a href="/tasks/routes">Передачи</a><a href="/tasks/decisions">Решения КПА</a>${user.exercises?'<a href="/tasks/examples">Учебные примеры</a>':""}</nav>
 <p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
 ${!m.mine&&employee?`<p>${visible.length?who(visible[0]):"Сотрудник"} · ${visible.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
 <nav class="track-filters" aria-label="Направление">${Object.entries({"":"Все направления",...groups}).map(([k,label])=>`<a href="${esc(base+(k?suffix+"group="+k:""))}" ${selected===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav>

@@ -52,7 +52,7 @@ function comparison({day,changes},empty){
 
 function workspace(user,m){
   const body=()=>{
-    if(m.role==="admin")return access(m.access);
+    if(m.role==="admin")return access(m.access)+(user.exercises?row("/tasks/examples","Учебные примеры","Подготовить или повторить"):"");
     const active=m.deals.filter(d=>statusOf(d)==="active");
     const queue=myTasksPanel(m.queue,user,m.team,true);
     const set=name=>filterDeals(m.deals,{set:name,status:"active"});
@@ -101,6 +101,6 @@ function workspace(user,m){
       default:return queue;
     }
   };
-  return `<div class="role-home" data-workspace="${esc(m.role)}">${body()}${user.permits("transfer")?row("/handover","Передача дел","Замещение и возврат"):""}</div>`;
+  return `<div class="role-home" data-workspace="${esc(m.role)}">${body()}${require("./control").lead(user)?row("/tasks/control","Контроль исполнения","Сроки и результаты"):""}${user.permits("transfer")?row("/handover","Передача дел","Замещение и возврат"):""}</div>`;
 }
 module.exports={workspace};

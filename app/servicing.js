@@ -139,10 +139,27 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     return {rules:u.trackerRules,rescheduled,progress:contract?spa.current(events,route):null,services,monitors,events,status,route,owner,caller,start,assigned,next:l?.next,contact,open,available,needs,recipient,overdue:l?.overdue,dpd:l?.dpd,jobs,actions,episode,version:l?.version||0};
   }
   function record(u,type,row,f,basis){
+    if(type!=="client"||f.category!=="kpa"||f.kind!=="task"||!f.batch)return single(u,type,row,f,basis);
+    check(/^(?:[1-9]|1[0-2])$/.test(f.batch),"От 1 до 12 поручений.");
+    check(/^[\w-]{16,50}$/.test(f.token||""),"Обновите страницу.");
     db.exec("BEGIN IMMEDIATE");
     try{
+      if(!get("SELECT id FROM work_events WHERE actor=? AND token=?",u.actorId,f.token)){
+        for(let i=0;i<Number(f.batch);i++){
+          const suffix=i||"";
+          single(u,type,row,{kind:"task",category:"kpa",reference:f.reference,version:f.version,
+            last:i?String(history(type,row.id)[0].id):f.last,token:i?f.token+"-"+i:f.token,
+            owner:f["owner"+suffix],note:f["note"+suffix],due:f["due"+suffix]},null,true);
+        }
+      }
+      db.exec("COMMIT");
+    }catch(e){db.exec("ROLLBACK");throw e;}
+  }
+  function single(u,type,row,f,basis,batch=false){
+    if(!batch)db.exec("BEGIN IMMEDIATE");
+    try{
       check(/^[\w-]{16,64}$/.test(f.token||""),"Обновите страницу.");
-      if(get("SELECT id FROM work_events WHERE actor=? AND token=?",u.actorId,f.token)){db.exec("COMMIT");return;}
+      if(get("SELECT id FROM work_events WHERE actor=? AND token=?",u.actorId,f.token)){check(!batch,"Повторная отправка.",409);db.exec("COMMIT");return;}
       const l=type==="contract"?ledger.read(row,undefined,true):null;
       const s=state(u,type,row,l);
       if(f.kind==="outcome"){
@@ -214,8 +231,8 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
           kind==="review"?f.recommendation:null,kind==="review"&&f.recommendation==="conditional"?f.conditions.trim():null,
           JSON.stringify(basis.facts),basis.revision);
       }
-      db.exec("COMMIT");
-    }catch(e){db.exec("ROLLBACK");throw e;}
+      if(!batch)db.exec("COMMIT");
+    }catch(e){if(!batch)db.exec("ROLLBACK");throw e;}
   }
   function queue(u,rows,clientAccess){
     const list=[];
@@ -279,7 +296,7 @@ function servicing(db,contracts,ledger,org,deals,clientVisible){
     });
   }
   function completed(u){
-    const records=all(`SELECT tc.category,tc.ref,t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
+    const records=all(`SELECT tc.category,tc.ref,t.due AS original_due,t.note AS text,t.owner AS assignee_id,a.name AS assignee_name,
         r.note AS result,r.at AS done_at,r.kind,r.amount,r.due,r.employee,b.name AS author,
         t.client_id,t.contract_id,c.name,k.number,k.owner_id
       FROM work_events t JOIN work_events r ON r.prior=t.id LEFT JOIN task_context tc ON tc.event=t.id

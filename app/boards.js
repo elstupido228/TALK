@@ -148,7 +148,7 @@ function page(u,ctx,launch){
   return layout({user:u,title:names[b],active:"deals",body:`<div class="flow">
     <div class="head-row"><h1>${names[b]}</h1>${salesView&&ctx.canEdit?'<button type="button" class="btn primary" data-open="new-deal">Создать сделку</button>':""}</div>
     ${salesView&&ctx.canEdit?`<details class="panel launch-panel" id="new-deal"><summary>Новая сделка</summary>${launch()}</details>`:""}
-    <nav class="flow-tabs" aria-label="Доски">${tabs}${link(deals?"/deals/list":"/contracts",deals?"Список сделок":"Реестр договоров",false)}</nav>
+    <nav class="flow-tabs" aria-label="Доски">${tabs}${link("/tasks/routes","Передачи",false)}${link(deals?"/deals/list":"/contracts",deals?"Список сделок":"Реестр договоров",false)}</nav>
     <nav class="flow-tabs" aria-label="Участие">${quick}</nav>
     ${deals?`<details class="flow-search" ${f.q||f.owner||f.stage||f.set||f.status!=="all"?"open":""}><summary>Поиск и отбор</summary>${require("./views-list").filterBar("board",{...f,board:b,focus},ctx.users,ctx.all.length,ctx.rows.length)}</details>`:""}
     ${summary}
@@ -181,4 +181,47 @@ function page(u,ctx,launch){
     </script>`:""}
     </div>`});
 }
-module.exports={page,boards,selector,phase,init,change};
+// Ожидание после передачи не расширяет доступ к карточке.
+function routes(u,ctx){
+  const {url,db,work,ledger}=ctx;
+  const rows=[];
+  for(const t of u.inbox){
+    const deal=t.href?.match(/^\/deals\/(\d+)#/);
+    const contract=t.href?.match(/^\/contracts\/(\d+)#/);
+    const kind=deal?"deal":contract?"contract":null;
+    const id=Number((deal||contract)?.[1]);
+    if(!kind||!["review","approval","decision","contract","service","debt","payment"].includes(t.kind))continue;
+    const events=work.history(kind,id);
+    const last=events.find(e=>kind==="deal"||["assign","refer","accept","return","cancelReferral"].includes(e.kind));
+    if(!last&&t.kind!=="service")continue;
+    if(contract&&t.kind==="payment"&&last?.kind!=="return")continue;
+    const status=({request:"КМ → Рассмотрение",clarify:"Уточнение у КМ",reply:"Ответ КМ → Рассмотрение",review:"Заключение у КМ",
+      route:"Согласование служб",opinion:"Согласование служб",ready:"К решению",revise:"Возврат на доработку",
+      approved:"Подготовка договора",handoff:"Подписание",assign:"Мониторинг",refer:"Передача в СПА",accept:"На контроле СПА",return:"Возврат в сопровождение",cancelReferral:"Направление отозвано"})[last?.kind];
+    if(!status&&t.kind!=="service")continue;
+    rows.push({title:t.label,action:t.text,who:t.assignee_name,href:t.href,mine:t.assignee_id===u.id,waiting:t.assignee_id!==u.id,
+      unit:status||"Передача договора",due:t.due,at:last?.at});
+  }
+  if(u.hasRole("analyst")&&u.permits("review"))rows.push(...applications(u,"review",{...ctx,rows:[]}).filter(x=>!x.href));
+  for(const x of require("./spa-progress").waiting(db,u,work,ledger)){
+    if(!rows.some(y=>y.title===x.title&&y.unit==="На контроле СПА"))rows.push(x);
+  }
+  const filters={all:"Все",mine:"Мои действия",waiting:"У коллег",late:"Просрочено"};
+  const q=url.searchParams;
+  const choice=Object.hasOwn(filters,q.get("state"))?q.get("state"):"all";
+  for(const x of rows)x.late=!!x.due&&x.due<today();
+  const pick=k=>rows.filter(x=>k==="all"||x[k]);
+  const list=pick(choice).sort((a,b)=>Number(b.late)-Number(a.late)||(a.due||"~").localeCompare(b.due||"~"));
+  const link=require("./control").link;
+  const body=`<div class="ctl"><a class="ctl-back" href="/tasks">← Задачи</a><h1>Передачи между подразделениями</h1>
+    <nav class="ctl-tabs">${Object.entries(filters).map(([k,name])=>link("/tasks/routes",q,{state:k},name+" · "+pick(k).length,choice===k)).join("")}</nav>
+    ${list.length?list.map(x=>{
+      const tag=x.href?"a":"div";
+      return `<article><${tag} class="ctl-line" ${x.href?'href="'+esc(x.href)+'"':""}>
+      <span><strong>${esc(x.title)}</strong><br>${esc(x.unit)} · ${esc(x.action)}</span>
+      <span>${x.mine?"Ваш шаг":esc(x.who||"Не назначен")}<br><span class="${x.late?"ferr":"muted"}">${x.due?"Срок "+date(x.due):"Без срока"}${x.at?" · "+days(x.at)+" дн. с передачи":""}</span></span></${tag}></article>`;
+    }).join(""):"<p>По этому отбору передач нет.</p>"}
+    <nav class="ctl-tabs">${boards(u).map(k=>`<a href="/deals?board=${k}">${names[k]}</a>`).join("")}</nav></div>`;
+  return layout({user:u,title:"Передачи",active:"tasks",body});
+}
+module.exports={routes,page,boards,selector,phase,init,change};

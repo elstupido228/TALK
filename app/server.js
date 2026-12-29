@@ -107,6 +107,7 @@ function createApp(db, opts = {}) {
   const demoMode=opts.demo ?? process.env.TALK_STAGING_DEMO==="1";
   const org=require("./organization").organization(db,demoMode);
   org.seed(deals);
+  const exercises=demoMode?require("./demo-pack").pack(db,deals):null;
   const contracts=require("./contracts").registerStore(db);
   const {paymentsStore,lines}=require("./contract-payments");
   const ledger=paymentsStore(db,ews.model);
@@ -347,7 +348,14 @@ function createApp(db, opts = {}) {
       (!filter||c.key===filter)&&(owner==="free"?!c.manager&&ownership.allowed(u,c):owner==="mine"?c.manager?.manager===u.id:true))};
   }
   const campaign=require("./campaigns"),campaigns=campaign.store(db,org,accessibleClient,selection);
+  const control=require("./control");
+  const results=u=>[...tracker.completed(u),...work.completed(u),...tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).map(t=>({...t,group:"sales",canToggle:!tracker.isPause(t.id)&&u.permits("tasks",deals.get(t.deal_id))}))].sort((a,b)=>b.done_at-a.done_at);
   const PAGES = {
+    "/tasks/decisions":["pages.view",(u,url)=>control.decisions(u,url,work.completed(u))],
+    "/tasks/routes":["pages.view",(u,url)=>{
+      const all=visibleDeals(u),f={...DF.parseFilter(new URL("http://localhost/")),status:"all"};
+      return boards.routes(u,{url,db,work,ledger,contracts,all,f,rows:all});
+    }],
     "/contracts": ["pages.view",(u,url)=>contractView.registerPage(u,contracts.all(u),ledger,url.searchParams)],
     // Сохранена совместимость со старыми ссылками на главную.
     "/": ["pages.view", async (u, url) => W.dashboardPage(u, { ...(await homeModel(u)), form: url.searchParams.has("client_name") || url.searchParams.has("inn") ? { values: { inn: url.searchParams.get("inn") || "", client_name: url.searchParams.get("client_name") || "" } } : undefined })],
@@ -358,7 +366,7 @@ function createApp(db, opts = {}) {
       return W.dealsBoard(u, { deals: DF.filterDeals(all, f, u.id), f, users: editors(u), total: all.length, canEdit: can(u, "deals.edit"), nextTasks: nextTasks(u) }); }],
     "/deals/list": ["pages.view", (u, url) => { const f = DF.parseFilter(url), all = visibleDeals(u), t = nextTasks(u); return VL.dealsList(u, { deals: DF.sortDeals(DF.filterDeals(all, f, u.id), f, t), f, users: editors(u), total: all.length, tasks: t, canEdit: can(u, "deals.edit") }); }],
     "/search": ["pages.view", (u, url) => { const q = (url.searchParams.get("q") || "").trim().slice(0, 100); return VL.searchPage(u, { q, contracts:q?contracts.all(u).filter(c=>c.number.toLowerCase().includes(q.toLowerCase())||c.name.toLowerCase().includes(q.toLowerCase())||c.inn?.includes(q)).sort((a,b)=>Number(b.number===q.toUpperCase())-Number(a.number===q.toUpperCase())):[], clients: q ? clientsFor(u,q) : [], deals: q ? DF.filterDeals(visibleDeals(u), { q, status: "all" }, u.id) : [] }); }],
-    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tracker,url,employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: [...tracker.completed(u),...work.completed(u),...tasks.recentDone().filter(t=>u.taskVisible(t,deals.get(t.deal_id))).map(t=>({...t,group:"sales",canToggle:!tracker.isPause(t.id)&&u.permits("tasks",deals.get(t.deal_id))}))].sort((a,b)=>b.done_at-a.done_at), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
+    "/tasks": ["pages.view", (u, url) => VT.tasksPage(u, { tracker,url,employee:Number(url.searchParams.get("employee")),tasks:u.inbox, done: results(u), mine: !url.searchParams.has("all"), canEdit: u.permits("tasks"), userId: u.id })],
     "/process": ["pages.view", (u) => V.processPage(u)],
     "/calc": ["calc.use", (u) => calcPage(u)],
     "/monitoring": ["pages.view", (u) => monitoringPage(u)],
@@ -423,6 +431,7 @@ function createApp(db, opts = {}) {
       user.visible=d=>visible(d)||work.requested(user,d);
       user.trackerRules=ruleStore.read();
       user.ranking=rating.read();
+      user.exercises=demoMode&&user.permits("manage");
       user.datasetOwner=user.viewRole ? [user.actorId,user.id,user.viewRole].join("/") : user.id;
       let inboxCache;
       Object.defineProperty(user,"inbox",{get:()=>inboxCache??=inbox(user)});
@@ -457,6 +466,25 @@ function createApp(db, opts = {}) {
       }
     }
     const forbidden=()=>p.startsWith("/api/") ? H.sendJson(res,403,{error:{code:"forbidden",message:"Недостаточно прав."}}) : H.send(res,403,V.errorPage(user,403,"Недостаточно прав."));
+    if(p==="/tasks/examples"){
+      if(!user?.exercises||!exercises)return forbidden();
+      if(req.method==="GET")return H.send(res,200,exercises.page(user));
+      if(req.method!=="POST")return forbidden();
+      const f=await H.readForm(req);
+      try{
+        const changed=exercises.prepare(user.actorId||user.id,f.version);
+        return done(res,p,changed?"Примеры подготовлены.":"Открытые примеры уже есть. Новые записи не нужны.");
+      }catch(e){
+        if(!e.status)throw e;
+        res.setHeader("X-Work-Error",encodeURIComponent(e.message));
+        return H.send(res,e.status,V.errorPage(user,e.status,e.message));
+      }
+    }
+    if(p==="/tasks/control"){
+      if(!user)return H.redirect(res,"/login?next=/tasks/control");
+      if(req.method!=="GET"||!can(user,"pages.view")||!control.lead(user))return forbidden();
+      return H.send(res,200,control.control(user,url,results(user)));
+    }
     if(p==="/clients/rating"){
       if(!user)return H.redirect(res,"/login?next=/clients/rating");
       if(!user.permits("manage"))return forbidden();
@@ -994,7 +1022,7 @@ function createApp(db, opts = {}) {
       if (!client) return H.send(res, 404, V.errorPage(user, 404, "Клиент не найден."));
       // сведения об организации (DaData, из кэша коннектора) — на карточке клиента всегда, не только в проверке по ИНН
       const info = async () => ({review:currentReview(client),...(client.inn?await checkClient(user,client.inn):{})});
-      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), news:url.searchParams.get("news"), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
+      if (!cp[2] && req.method === "GET") return H.send(res, 200, VC.clientPage(user, { client, ...contractModel(user,client), decision:(url.searchParams.get("decision")||"").slice(0,100),news:url.searchParams.get("news"), ...await info(), deals: clientDeals(user,client), canEdit: accessibleClient(user,client,true) }));
       if (cp[2] && req.method === "GET") return H.redirect(res, `/clients/${client.id}`);
       if (cp[2] && req.method === "POST") {
         if (!can(user, "deals.edit")) return H.send(res, 403, V.errorPage(user, 403, "Недостаточно прав."));
