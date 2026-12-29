@@ -5,20 +5,20 @@
 <style>
 /* Макет: одна колонка рабочего листа аналитика — сводка сверху, далее данные, проверки, расчёт */
 :root{
-  --bg:#F4F6F4; --surface:#FFFFFF; --sunken:#EDF0EE; --ink:#15201B; --muted:#5B6862; --line:#D8DED9;
-  --accent:#1B6446; --accent-soft:#E2EFE8; --accent-ink:#FFFFFF;
+  --bg:#f4f7fb; --surface:#FFFFFF; --sunken:#edf2f8; --ink:#203347; --muted:#526578; --line:#d8e2ed;
+  --accent:#256ba2; --accent-soft:#e6f1fa; --accent-ink:#FFFFFF;
   --good:#1E7442; --good-soft:#E3F2E8; --warn:#8F5A06; --warn-soft:#FBF0DA; --bad:#A42A22; --bad-soft:#F9E3E0;
   --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --f-num:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   --r:6px;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#101614; --surface:#171F1C; --sunken:#1D2723; --ink:#E4EBE7; --muted:#9AA8A1; --line:#2C3833;
-  --accent:#5DBB8E; --accent-soft:#1D3329; --accent-ink:#0C1511;
+  --bg:#111c29; --surface:#192838; --sunken:#27394c; --ink:#e5eff9; --muted:#acbfd1; --line:#324860;
+  --accent:#86c8ff; --accent-soft:#203e58; --accent-ink:#0e2032;
   --good:#6CC894; --good-soft:#18301F; --warn:#E3AE55; --warn-soft:#352812; --bad:#F08A80; --bad-soft:#3A1C19; color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#101614; --surface:#171F1C; --sunken:#1D2723; --ink:#E4EBE7; --muted:#9AA8A1; --line:#2C3833;
-  --accent:#5DBB8E; --accent-soft:#1D3329; --accent-ink:#0C1511;
+  --bg:#111c29; --surface:#192838; --sunken:#27394c; --ink:#e5eff9; --muted:#acbfd1; --line:#324860;
+  --accent:#86c8ff; --accent-soft:#203e58; --accent-ink:#0e2032;
   --good:#6CC894; --good-soft:#18301F; --warn:#E3AE55; --warn-soft:#352812; --bad:#F08A80; --bad-soft:#3A1C19; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
@@ -132,9 +132,9 @@ input.t.num{font-family:var(--f-num)}
     </div>
   </header>
 
-  <section class="verdict" id="verdict" aria-live="polite"></section>
+  <section hidden class="verdict" id="verdict" aria-live="polite"></section>
 
-  <section class="panel" id="alertsPanel">
+  <section hidden class="panel" id="alertsPanel">
     <div class="panel-head"><h2>Предупреждения по пакету</h2><span class="muted small" id="alMeta"></span></div>
     <div class="legend"><span><i style="background:var(--bad-soft);border-color:var(--bad)"></i>Требует реакции</span><span><i style="background:var(--warn-soft);border-color:var(--warn)"></i>К сведению</span><span><i style="background:var(--good-soft);border-color:var(--good)"></i>Подтверждено</span></div>
     <div class="checks" id="alerts"></div>
@@ -149,12 +149,12 @@ input.t.num{font-family:var(--f-num)}
         <span class="muted small">Балансы и отчёты о финансовых результатах за пять отчётных дат. Скан или электронная форма.</span>
         <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
           <label class="btn ghost" for="fileIn" style="cursor:pointer">Выбрать файлы</label>
-          <input type="file" id="fileIn" accept="application/pdf" multiple hidden>
+          <input type="file" id="fileIn" accept="application/pdf" multiple class="file-control">
           <button class="btn" id="runBtn" disabled>Извлечь данные</button>
         </div>
       </div>
       <div class="bar" style="margin-top:12px"><span id="prog"></span></div>
-      <p class="status" id="status"></p>
+      <p class="status" id="status" role="status"></p>
     </div>
     <div class="docs" id="docs"></div>
   </section>
@@ -181,8 +181,8 @@ input.t.num{font-family:var(--f-num)}
   <section class="panel">
     <div class="panel-head"><h2>Сверка с ручной «Пробивкой»</h2>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <label class="btn ghost" for="refIn" style="cursor:pointer;font-size:13px;padding:6px 12px">Загрузить заполненную «Пробивку»</label>
-        <input type="file" id="refIn" accept=".xlsx" hidden>
+        <label class="btn ghost" for="refIn" style="cursor:pointer;padding:6px 12px">Загрузить заполненную «Пробивку»</label>
+        <input type="file" id="refIn" accept=".xlsx" class="file-control">
       </div>
     </div>
     <div id="refBox"></div>
@@ -502,7 +502,7 @@ function renderVerdict(R,AL){
 const CONF={fns_receipt:"квитанция ФНС или оператора ЭДО о приёме",edo_signature:"электронная подпись, передан через ЭДО",paper_signature:"скан с подписью и печатью",none:"без подписи и подтверждения"};
 function alertsList(R){
   const A=[]; const add=(lvl,to,t,v)=>A.push({lvl,to,t,v});
-  if(S.mode==="live"&&!S.cons){ if(S.files.length) add("info","—","Пакет не обработан","Нажмите «Извлечь данные»."); return A; }
+  // До обработки подсказку показывает сам блок загрузки, без сдвига кнопки.
   if(!S.cons) return A;
   const d=S.cons.dates, C=S.cons.cells;
   // полнота пакета
@@ -577,6 +577,9 @@ function renderAll(keepFocus){
   const act=document.activeElement?.id;
   renderDocs(); renderData(); renderChecks(); renderRef(); if(!keepFocus||!act?.startsWith("m_")) renderManual();
   const R=compute(); renderCalc(R); renderMargins(R); renderRules(R); const AL=renderAlerts(R); renderVerdict(R,AL);
+  // Не показываем пустой итог до появления данных. Предупреждения сохраняются при выборе файлов.
+  $("verdict").hidden = !R;
+  $("alertsPanel").hidden = !AL.length;
   if(S.sel) renderDetail();
   if(keepFocus&&act&&$(act)) $(act).focus();
 }
@@ -611,9 +614,12 @@ fetch("/api/extract/status").then(r=>r.json()).then(j=>{gw=j; updRun();}).catch(
 function updRun(){ $("runBtn").disabled=!(S.files.length&&gw?.enabled);
   if(S.note){ $("status").textContent=S.note; return; }
   if(S.mode==="live"&&gw&&!gw.enabled) $("status").textContent="Распознавание PDF сейчас недоступно ("+(gw.reason||"отключено")+"). Повторите позже; как устроен расчёт, можно посмотреть в «Примере расчёта».";
+  else if(S.mode==="live"&&S.files.length&&!S.cons) $("status").textContent=gw?.enabled
+    ? `Выбрано файлов: ${S.files.length}. Нажмите «Извлечь данные».`
+    : "Проверяем доступность распознавания…";
   else if(S.mode==="live"&&gw?.enabled&&!S.files.length) $("status").textContent=`Распознавание: модель ${gw.model}, осталось запросов на сегодня: ${gw.remaining}.`; }
 function addFiles(fl){ const pdfs=[...fl].filter(f=>/\.pdf$/i.test(f.name)); if(!pdfs.length) return;
-  S.files.push(...pdfs); S.docs=[]; S.cons=null; renderAll(); updRun(); $("status").textContent=`Выбрано файлов: ${S.files.length}.`; }
+  S.files.push(...pdfs); S.docs=[]; S.cons=null; renderAll(); updRun(); }
 $("fileIn").addEventListener("change",e=>{addFiles(e.target.files); e.target.value="";});
 const drop=$("drop");
 ["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over");}));

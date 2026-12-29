@@ -5,8 +5,8 @@
 <style>
 /* Макет: рабочее место мониторинга — шапка с источником данных, вкладки, сводка сверху, детали ниже. Палитра и шрифты — как у калькулятора класса кредитоспособности */
 :root{
-  --bg:#F4F6F4; --surface:#FFFFFF; --sunken:#EDF0EE; --ink:#15201B; --muted:#5B6862; --line:#D8DED9;
-  --accent:#1B6446; --accent-soft:#E2EFE8; --accent-ink:#FFFFFF;
+  --bg:#f4f7fb; --surface:#FFFFFF; --sunken:#edf2f8; --ink:#203347; --muted:#526578; --line:#d8e2ed;
+  --accent:#256ba2; --accent-soft:#e6f1fa; --accent-ink:#FFFFFF;
   --good:#1E7442; --good-soft:#E3F2E8; --warn:#8F5A06; --warn-soft:#FBF0DA; --bad:#A42A22; --bad-soft:#F9E3E0;
   --z-green:#3E9B63; --z-yellow:#D89B1E; --z-red:#C6463C; --z-grey:#8A958F; --base:#A9B3AE; --grid:#E4E8E5;
   --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -14,13 +14,13 @@
   --r:6px;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#101614; --surface:#171F1C; --sunken:#1D2723; --ink:#E4EBE7; --muted:#9AA8A1; --line:#2C3833;
-  --accent:#5DBB8E; --accent-soft:#1D3329; --accent-ink:#0C1511;
+  --bg:#111c29; --surface:#192838; --sunken:#27394c; --ink:#e5eff9; --muted:#acbfd1; --line:#324860;
+  --accent:#86c8ff; --accent-soft:#203e58; --accent-ink:#0e2032;
   --good:#6CC894; --good-soft:#18301F; --warn:#E3AE55; --warn-soft:#352812; --bad:#F08A80; --bad-soft:#3A1C19;
   --z-green:#4FB078; --z-yellow:#E0A93A; --z-red:#E06A5F; --z-grey:#6F7B75; --base:#4A5650; --grid:#25302B; color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#101614; --surface:#171F1C; --sunken:#1D2723; --ink:#E4EBE7; --muted:#9AA8A1; --line:#2C3833;
-  --accent:#5DBB8E; --accent-soft:#1D3329; --accent-ink:#0C1511;
+  --bg:#111c29; --surface:#192838; --sunken:#27394c; --ink:#e5eff9; --muted:#acbfd1; --line:#324860;
+  --accent:#86c8ff; --accent-soft:#203e58; --accent-ink:#0e2032;
   --good:#6CC894; --good-soft:#18301F; --warn:#E3AE55; --warn-soft:#352812; --bad:#F08A80; --bad-soft:#3A1C19;
   --z-green:#4FB078; --z-yellow:#E0A93A; --z-red:#E06A5F; --z-grey:#6F7B75; --base:#4A5650; --grid:#25302B; color-scheme:dark}
 *{box-sizing:border-box}
@@ -226,7 +226,7 @@ details.explain .body p{color:var(--ink)}
   <!-- ===================== КАРТОЧКА ===================== -->
   <section class="tabpane" id="tab-card" hidden>
     <div class="filters">
-      <label class="f" for="cardFind">Найти по наименованию или ИНН<input id="cardFind" list="cardList" placeholder="например, Пример-Транс 130" autocomplete="off"></label>
+      <label class="f" for="cardFind">Найти по наименованию или ИНН<input class="t" id="cardFind" list="cardList" placeholder="например, Пример-Транс 130" autocomplete="off"></label>
       <datalist id="cardList"></datalist>
       <label class="f" for="cardSel" style="min-width:min(100%,420px)">Клиент<select id="cardSel"></select></label>
     </div>
@@ -354,7 +354,7 @@ details.explain .body p{color:var(--ink)}
         <strong>Перетащите файл выгрузки (xlsx) сюда</strong>
         <span class="muted small">Файл передаётся только на сервер портала для расчёта: на диск не записывается, в журнал не попадает, хранится в памяти 30 минут. Баллы считаются по текущей балльной карте; переобучение модели выполняется отдельно, скриптом на Python.</span>
         <label class="btn ghost" for="fileIn" style="cursor:pointer">Выбрать файл</label>
-        <input type="file" id="fileIn" accept=".xlsx" hidden>
+        <input type="file" id="fileIn" accept=".xlsx" class="file-control">
       </div>
       <p class="status" id="upStatus"></p>
       <div id="upReport" hidden>
