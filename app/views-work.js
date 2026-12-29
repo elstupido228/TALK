@@ -206,7 +206,7 @@ function docsBlock(d, m, ed) {
   return `<section class="panel wide" id="docs">
   <h2>Документы <span class="muted small">${m.files.length ? `файлов: ${m.files.length}` : "нет"}</span></h2>
   ${rows ? `<ul class="plain docs">${rows}</ul>` : `<p class="muted">Документов нет.${ed ? " Добавьте отчётность клиента (PDF), договор, сканы — они будут здесь при каждом открытии сделки." : ""}</p>`}
-  <p class="actions">${ed ? `<label class="btn" for="up-${d.id}">Добавить файлы</label><input type="file" id="up-${d.id}" multiple hidden accept=".pdf,.xlsx,.xls,.docx,.doc,.jpg,.jpeg,.png">` : ""}${pdfs ? `<a class="btn" href="/calc#deal=${d.id}">Рассчитать класс по PDF сделки (${pdfs})</a>` : ""}</p>
+  <p class="actions">${ed ? `<label class="btn" for="up-${d.id}">Добавить файлы</label><input type="file" id="up-${d.id}" multiple class="upload-input" accept=".pdf,.xlsx,.xls,.docx,.doc,.jpg,.jpeg,.png">` : ""}${pdfs ? `<a class="btn" href="/calc#deal=${d.id}">Рассчитать класс по PDF сделки (${pdfs})</a>` : ""}</p>
   ${ed ? `<p class="status" id="up-status" role="status"></p>
 <script>
 (() => {

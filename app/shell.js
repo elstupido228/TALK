@@ -27,13 +27,16 @@ const link = (active, badge = 0) => ([id, href, label, d]) =>
   `<a href="${href}"${id === active ? ' aria-current="page"' : ""}>${icon(d)}<span>${label}</span>${id === "tasks" && badge ? `<b class="sh-badge" title="Задачи: просрочено и на сегодня">${badge}</b>` : ""}</a>`;
 
 const CSS = `
-.sh{--sh-bg:#F4F6F4;--sh-side:#FFFFFF;--sh-ink:#15201B;--sh-muted:#5B6862;--sh-line:#D8DED9;--sh-accent:#1B6446;--sh-accent-soft:#E2EFE8;--sh-warn:#8F5A06;--sh-warn-soft:#FBF0DA;
+@font-face{font-family:CRMHeading;src:local("Mont Bold"),local("Mont-Bold"),local("Mont SemiBold");font-weight:600;font-display:swap}
+.sh{--heading:CRMHeading,"IBM Plex Sans",system-ui,sans-serif;--sh-bg:#f4f7fb;--sh-side:#FFFFFF;--sh-ink:#203347;--sh-muted:#526578;--sh-line:#d8e2ed;--sh-accent:#256ba2;--sh-accent-soft:#e6f1fa;--sh-warn:#8F5A06;--sh-warn-soft:#FBF0DA;
   display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;background:var(--sh-bg)}
-@media (prefers-color-scheme:dark){.sh{--sh-bg:#101614;--sh-side:#171F1C;--sh-ink:#E4EBE7;--sh-muted:#9AA8A1;--sh-line:#2C3833;--sh-accent:#5DBB8E;--sh-accent-soft:#1D3329;--sh-warn:#E3AE55;--sh-warn-soft:#352812}}
+@media (prefers-color-scheme:dark){.sh{--sh-bg:#111c29;--sh-side:#192838;--sh-ink:#e5eff9;--sh-muted:#acbfd1;--sh-line:#324860;--sh-accent:#86c8ff;--sh-accent-soft:#203e58;--sh-warn:#E3AE55;--sh-warn-soft:#352812}}
 .sh-side{position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:16px 12px;background:var(--sh-side);border-right:1px solid var(--sh-line);
   font:14px/1.4 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--sh-ink)}
-.sh-brand{display:block;min-height:44px;padding:4px 8px 12px;color:var(--sh-ink);text-decoration:none;font-weight:600;line-height:1.25}
-.sh-brand small{display:inline-block;margin-top:4px;font-size:14px;font-weight:600;color:var(--sh-warn);background:var(--sh-warn-soft);padding:1px 6px;border-radius:4px}
+.sh-brand{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:44px;padding:4px 8px 12px;color:var(--sh-ink);text-decoration:none;font-weight:600;line-height:1.25}
+.sh-brand span{color:var(--sh-accent);font:600 18px/1.2 var(--heading);letter-spacing:-.03em}
+.sh-brand b{letter-spacing:.015em;font-weight:700}
+.sh-brand small{display:inline-block;font-size:14px;font-weight:600;color:var(--sh-warn);background:var(--sh-warn-soft);padding:1px 6px;border-radius:4px}
 .sh-nav{display:flex;flex-direction:column;gap:2px}
 .sh-nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--sh-ink);text-decoration:none}
 .sh-nav a:hover{background:var(--sh-bg)}
@@ -45,6 +48,9 @@ const CSS = `
 .sh-user b{display:block;color:var(--sh-ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sh-user button{margin-top:8px;font:inherit;font-size:14px;padding:5px 12px;border-radius:6px;border:1px solid var(--sh-line);background:transparent;color:var(--sh-ink);cursor:pointer}
 .sh-main{min-width:0}
+.sh-main>.inline-form{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 20px;background:var(--sh-side);border-bottom:1px solid var(--sh-line);font-size:14px;color:var(--sh-muted)}
+.sh .sh-main>.inline-form button{margin-left:auto;background:transparent;border:0;color:var(--sh-accent);font-size:14px;font-weight:500;padding:4px 0}
+@media(max-width:760px){.sh-main>.inline-form{padding:2px 12px}.sh .sh-main>.inline-form button{min-height:44px}}
 .sh :focus-visible{outline:2px solid var(--sh-accent);outline-offset:2px}
 .sh-search input::placeholder{color:var(--sh-muted);opacity:1}
 .sh-search{margin:0 0 8px}.sh-search input{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--sh-line);border-radius:8px;background:var(--sh-bg);color:var(--sh-ink)}
@@ -53,7 +59,7 @@ const CSS = `
 @media (max-width:900px){
   .sh{grid-template-columns:1fr}
   .sh-side{position:sticky;z-index:20;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:8px 12px;border-right:0;border-bottom:1px solid var(--sh-line)}
-  .sh-brand{padding:4px 0;flex:1}.sh-brand small{margin:0 0 0 6px}
+  .sh-brand{padding:4px 0;flex:1}.sh-brand small{margin:0}
   .sh-burger{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid var(--sh-line);border-radius:8px;cursor:pointer;font-size:14px}
   .sh-drawer{display:none;flex-basis:100%;padding:6px 0 4px}
   .sh-toggle:checked ~ .sh-drawer{display:block}
@@ -67,7 +73,7 @@ function open(user, active) {
   return `<style>${CSS}</style>
 <div class="sh">
 <aside class="sh-side" aria-label="Меню портала">
-  <a class="sh-brand" href="/">Контур контроля лизинговой сделки<br><small>прототип</small></a>
+  <a class="sh-brand" href="/" aria-label="Контур контроля лизинговой сделки — главная"><span><b>ТАЛК</b> лизинг</span><small>прототип</small></a>
   <input type="checkbox" id="sh-toggle" class="sh-toggle"><label class="sh-burger" for="sh-toggle">${icon('<path d="M4 7h16M4 12h16M4 17h16"/>')}Меню</label>
   <div class="sh-drawer">
     <form class="sh-search" method="get" action="/search" role="search"><label class="sh-sr" for="sh-q">Поиск по порталу</label><input id="sh-q" name="q" placeholder="Клиент, ИНН, № договора" autocomplete="off"></form>

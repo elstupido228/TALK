@@ -12,9 +12,13 @@ function paymentsPanel({row,ledger:l,write,demo,error},money,date){
       if(used===p.amount){i++;used=0;}
     }
     const status=!rest?"Погашен":x.due<l.day?"Просрочен":x.due===l.day?"Сегодня":"По плану";
-    return `<div class="pay-line"><b>${date(x.due)}<br>${status}</b><span>План<br>${money(x.amount)}</span>
-      ${items.length?`<details><summary>Оплачено<br>${money(x.amount-rest)}</summary>${items.join("<br>")}</details>`:"<span>Оплачено<br>0 ₽</span>"}
-      <span>Осталось<br>${money(rest)}</span></div>`;
+    const state=!rest?"settled":x.due<l.day?"late":x.due===l.day?"today":"planned";
+    const paid=`<span class="pay-label">Оплачено</span>${money(x.amount-rest)}`;
+    return `<div class="pay-line">
+      <b>${date(x.due)}</b><span class="pay-status ${state}">${status}</span>
+      <span><span class="pay-label">План</span>${money(x.amount)}</span>
+      ${items.length?`<details><summary>${paid}</summary>${items.join("<br>")}</details>`:`<span>${paid}</span>`}
+      <span><span class="pay-label">Осталось</span>${money(rest)}</span></div>`;
   });
   return `<section class="panel pay" id="payments">
     <div class="ct-head"><h2>График и платежи</h2>${l.version?`<span class="muted">На ${date(l.day)} · версия ${l.version}</span>`:""}</div>
@@ -24,6 +28,7 @@ function paymentsPanel({row,ledger:l,write,demo,error},money,date){
       </div>
       ${l.total!==row.amount?`<p>По графику ${money(l.total)}. Сумма отличается от договора.</p>`:""}
       ${l.paid>l.total?`<p>Переплата ${money(l.paid-l.total)}</p>`:""}
+      ${lines.length?`<div class="pay-columns" aria-hidden="true"><span>Дата</span><span>Статус</span><span>План</span><span>Оплачено</span><span>Осталось</span></div>`:""}
       ${lines.join("")}
       <details><summary>Расчёт мониторинга по договору</summary>
       <p>${l.score===null?"Нет активных обязательств по расчёту модели.":"Балл "+l.score+" · просрочка "+l.ewsDpd+" дн."}</p>
