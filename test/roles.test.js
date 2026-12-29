@@ -1475,6 +1475,14 @@ test("Стенд — контроль по исходному сроку, КПА
   assert.equal(one("select count(*) n from demo_rounds").n,1);
   assert.equal(one("select count(*) n from commercial_checks").n,3);
   assert.equal(one("select count(*) n from task_context where category='kpa'").n,2);
+  await view(1);
+  const mine=(await req("/tasks?group=kpa")).text;
+  assert.match(mine,/href="[/]tasks[?]all=1&amp;group=kpa"/);
+  assert.match(mine,/Мои · 2<[/]a>/);
+  assert.match(mine,/Все · 2<[/]a>/);
+  assert.match((await req("/tasks?all=1&group=kpa")).text,/href="[/]tasks[?]group=kpa">Мои · 2/);
+  assert.match((await req("/deals?focus=waiting")).text,/flow-state waiting">У коллег/);
+  assert.match((await req(routes+"?state=waiting")).text,/route-owner">Глеб Демо/);
   await view(9);
   for(const path of [routes,kpa])assert.doesNotMatch((await req(path)).text,/Учебная заявка|Получить акт сверки/);
   await view(4);

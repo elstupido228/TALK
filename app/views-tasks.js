@@ -46,15 +46,16 @@ function dealTasks(d, m) {
 
 function runLink(t,back){
   const path=back.startsWith("/tasks")?back:"/tasks";
-  return `<a class="btn track-run" href="${esc(path+(path.includes("?")?"&":"?")+"run="+t.job)}#execute">${t.kind==="risk"?"Проверить":"Результат"}</a>`;
+  const action=t.kind==="risk"?"Проверить":"Результат";
+  return `<a class="btn track-run" href="${esc(path+(path.includes("?")?"&":"?")+"run="+t.job)}#execute" aria-describedby="work-${esc(t.job)}">${action}</a>`;
 }
-function item(t,back){
+function item(t,back,editing=false){
   if(t.done_at&&t.deal_id)return taskItem(t,{canEdit:t.canToggle,back,showDeal:true});
   if(t.deal_id)t={...t,href:"/deals/"+t.deal_id+"#tasks",label:t.deal_title};
   const label=t.href.startsWith("/clients/")?"Клиент":t.href.startsWith("/contracts/")?"Договор":"Сделка";
   return `<li class="todo ${t.done_at?"done":t.due?status(t):"undated"}">${t.done_at?`<span class="due done">${new Date(t.done_at).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})}</span>`:t.due?dueBadge(t):'<span class="due">Без срока</span>'}
-    <a class="work-link" href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span>${t.done_at?`<span>${t.employee===t.assignee_id?"":esc(t.author)+" · "}${esc(t.result)}</span>`:""}</a>
-    ${t.job&&t.run&&(!t.deal_id||back!=="/")?runLink(t,back):t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
+    <a class="work-link"${t.job&&t.run?' id="work-'+esc(t.job)+'"':""} href="${t.href}">${esc(t.text)}<span>${label} · ${esc(t.label)} · ${who(t)}</span>${t.done_at?`<span>${t.employee===t.assignee_id?"":esc(t.author)+" · "}${esc(t.result)}</span>`:""}</a>
+    ${editing?'<a class="active-result" href="#execute" aria-current="true">К форме</a>':t.job&&t.run&&(!t.deal_id||back!=="/")?runLink(t,back):t.deal_id&&t.canToggle?`<form method="post" action="/tasks/${t.id}/done" class="inline"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="done-btn" data-busy-text="…">Выполнено</button></form>`:""}</li>`;
 }
 function myTasksPanel(list,user,team,canEdit){
   const href=team?"/tasks?all=1":"/tasks";
@@ -74,7 +75,10 @@ function tasksPage(user,m){
   const base=m.mine?"/tasks":"/tasks?all=1"+(employee?"&employee="+employee:"");
   const suffix=base.includes("?")?"&":"?";
   const back=base+(selected?suffix+"group="+selected:"");
-  const matches=t=>(!employee||t.assignee_id===employee)&&(!selected||t.group===selected);
+  const scopeLink=mine=>mine?"/tasks"+(selected?"?group="+selected:""):"/tasks?all=1"+(selected?"&amp;group="+selected:"");
+  const direction=t=>!selected||t.group===selected;
+  const counts=m.tasks.filter(direction);
+  const matches=t=>(!employee||t.assignee_id===employee)&&direction(t);
   const focus=m.url.searchParams.get("run");
   const current=focus&&m.tasks.find(t=>t.job===focus&&matches(t));
   const from=m.url.searchParams.get("from")||"";
@@ -93,12 +97,12 @@ function tasksPage(user,m){
   const control=limit&&!m.mine&&(user.full||user.permits("transfer")||user.hasRole("sales"));
   const urgent=control?visible.filter(t=>t.due&&t.due<=addDays(today(),-limit)):[];
   const list=urgent.length?visible.filter(t=>!urgent.includes(t)):visible,done=m.done.filter(matches).slice(0,50);
-  const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back)).join("")}</ul></section>`:"";
-  return layout({title:"Задачи",user,active:"tasks",body:`<div class="head-row"><h1>Задачи</h1>${user.permits("manage")?'<a class="btn" href="/tasks/rules">Правила трекера</a>':""}${require("./campaigns").allowed(user)?'<a class="btn" href="/campaigns">Групповые задачи</a>':""}</div>
+  const group=(title,ts)=>ts.length?`<section class="panel wide"><h2>${title} <span class="muted small">${ts.length}</span></h2><ul class="todo-list">${ts.map(t=>item(t,back,!!panel&&t===current)).join("")}</ul></section>`:"";
+  return layout({title:"Задачи",user,active:"tasks",body:`<div class="task-queue"><div class="head-row"><h1>Задачи</h1>${user.permits("manage")?'<a class="btn" href="/tasks/rules">Правила трекера</a>':""}${require("./campaigns").allowed(user)?'<a class="btn" href="/campaigns">Групповые задачи</a>':""}</div>
 <nav class="ctl-tabs" aria-label="Рабочие очереди">${require("./control").lead(user)?'<a href="/tasks/control">Контроль исполнения</a>':""}<a href="/tasks/routes">Передачи</a><a href="/tasks/decisions">Решения КПА</a>${user.exercises?'<a href="/tasks/examples">Учебные примеры</a>':""}</nav>
-<p class="seg-links"><a href="/tasks"${m.mine?' aria-current="page"':""}>Мои · ${m.tasks.filter(t=>t.assignee_id===user.id).length}</a><a href="/tasks?all=1"${m.mine?"":' aria-current="page"'}>Все · ${m.tasks.length}</a></p>
-${!m.mine&&employee?`<p>${visible.length?who(visible[0]):"Сотрудник"} · ${visible.length} <a class="btn" href="/tasks?all=1">Снять отбор</a></p>`:""}
-<nav class="track-filters" aria-label="Направление">${Object.entries({"":"Все направления",...groups}).map(([k,label])=>`<a href="${esc(base+(k?suffix+"group="+k:""))}" ${selected===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
+<div class="queue-tools"><p class="seg-links"><a href="${scopeLink(true)}"${m.mine?' aria-current="page"':""}>Мои · ${counts.filter(t=>t.assignee_id===user.id).length}</a><a href="${scopeLink(false)}"${m.mine?"":' aria-current="page"'}>Все · ${counts.length}</a></p>
+${!m.mine&&employee?`<p>${visible.length?who(visible[0]):"Сотрудник"} · ${visible.length} <a class="btn" href="${scopeLink(false)}">Снять отбор</a></p>`:""}
+<nav class="track-filters" aria-label="Направление">${Object.entries({"":"Все направления",...groups}).map(([k,label])=>`<a href="${esc(base+(k?suffix+"group="+k:""))}" ${selected===k?'aria-current="page"':""}>${label}</a>`).join("")}</nav></div>
 ${people.size?`<details class="panel tracker"><summary>Контроль исполнения · сотрудников: ${people.size}</summary>${[...people].map(([id,ts])=>`<a class="track-history" href="/tasks?all=1&amp;employee=${id}${selected?"&amp;group="+selected:""}"><b>${who(ts[0])}</b><span>В работе ${ts.length} · просрочено ${ts.filter(t=>t.late).length} · без срока ${ts.filter(t=>!t.due).length} · нарушено обещаний ${ts.filter(t=>t.kind==="promise"&&t.late).length}</span></a>`).join("")}</details>`:""}
 ${focus&&!panel?'<p role="status">Поручение уже обработано или недоступно. Проверьте очередь.</p>':""}
 <div class="track-layout${panel?" expanded":""}"><div class="dash unified">
@@ -109,7 +113,7 @@ ${group("Сегодня",list.filter(t=>t.due&&status(t)==="today"))}
 ${group("Без срока",list.filter(t=>!t.due))}
 ${group("Дальше",list.filter(t=>t.due&&["soon","later"].includes(status(t))))}
 ${done.length?`<details class="panel wide tasks-done"><summary><h2>Выполненные · ${done.length}</h2></summary><ul class="todo-list">${done.map(t=>item(t,back)).join("")}</ul></details>`:""}
-</div>${panel||""}</div>`});
+</div>${panel||""}</div></div>`});
 }
 
 // отметка на карточке канбана: ближайшая открытая задача

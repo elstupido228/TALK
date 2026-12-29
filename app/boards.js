@@ -106,13 +106,17 @@ function servicing(u,b,{contracts,ledger,work,db}){
 }
 function card(x){
   const tag=x.href?"a":"article";
+  const mine=x.actionMine??x.mine;
+  const state=x.action&&mine?"Вам":x.action&&x.waiting&&x.href?"У коллег":"";
+  const age=x.at?days(x.at):null;
   return `<${tag} class="kcard flow-card"${x.drag?' draggable="true" data-phase-id="'+x.drag.id+'" data-version="'+x.drag.version+'"':""}${x.href?' href="'+esc(x.href)+'"':""}>
     <b>${esc(x.title)}</b>
     ${x.subtitle||x.amount?`<span class="muted">${esc([x.subtitle,x.amount?mln(x.amount):""].filter(Boolean).join(" · "))}</span>`:""}
-    ${x.action?`<strong>${(x.actionMine??x.mine)?"Вам · ":x.waiting&&x.href?"У коллег · ":""}${esc(x.action)}</strong>`:""}
+    ${x.action?`<strong>${state?`<span class="flow-state ${mine?"mine":"waiting"}">${state}</span> `:""}${esc(x.action)}</strong>`:""}
+    ${!x.action&&x.mine?`<span><span class="flow-state mine">Ваша сделка</span></span>`:""}
     ${x.note?`<span>${esc(x.note)}</span>`:""}
-    <span class="muted">${esc([x.who,x.at?days(x.at)+" дн.":""].filter(Boolean).join(" · "))}</span>
-    ${x.due?`<span class="${x.late?"ferr":""}">${x.late?"Просрочено · ":"До "}${date(x.due)}</span>`:""}
+    <span class="flow-meta muted">${x.who?`<span>${esc(x.who)}</span>`:""}${age!==null?`<span title="С последнего события">${age?age+" дн. назад":"Менее суток"}</span>`:""}</span>
+    ${x.due?`<span class="flow-date ${x.late?"ferr":"muted"}">${x.late?"Просрочено · ":"До "}${date(x.due)}</span>`:""}
   </${tag}>`;
 }
 function page(u,ctx,launch){
@@ -149,12 +153,14 @@ function page(u,ctx,launch){
     <div class="head-row"><h1>${names[b]}</h1>${salesView&&ctx.canEdit?'<button type="button" class="btn primary" data-open="new-deal">Создать сделку</button>':""}</div>
     ${salesView&&ctx.canEdit?`<details class="panel launch-panel" id="new-deal"><summary>Новая сделка</summary>${launch()}</details>`:""}
     <nav class="flow-tabs" aria-label="Доски">${tabs}${link("/tasks/routes","Передачи",false)}${link(deals?"/deals/list":"/contracts",deals?"Список сделок":"Реестр договоров",false)}</nav>
-    <nav class="flow-tabs" aria-label="Участие">${quick}</nav>
+    <nav class="flow-tabs flow-focus" aria-label="Участие">${quick}</nav>
+    <div class="flow-tools">
     ${deals?`<details class="flow-search" ${f.q||f.owner||f.stage||f.set||f.status!=="all"?"open":""}><summary>Поиск и отбор</summary>${require("./views-list").filterBar("board",{...f,board:b,focus},ctx.users,ctx.all.length,ctx.rows.length)}</details>`:""}
     ${summary}
+    ${list.length?'<label class="flow-empty"><input type="checkbox"> Показать пустые этапы</label>':""}
+    </div>
     ${group?`<p>Отбор · ${esc(group)} <a href="/deals?board=${b}">Снять отбор</a></p>`:""}
-    ${list.length?`<label class="flow-empty"><input type="checkbox"> Показать пустые этапы</label>
-      <div class="board flow-board" tabindex="0" aria-label="Этапы работы">${cols}</div>`:'<p class="panel">Нет карточек по этим условиям. <a href="/deals?board='+b+'">Все этапы</a></p>'}
+    ${list.length?`<div class="board flow-board" tabindex="0" aria-label="Этапы работы">${cols}</div>`:'<p class="panel">Нет карточек по этим условиям. <a href="/deals?board='+b+'">Все этапы</a></p>'}
     ${list.some(x=>x.drag)?`<p class="muted">До рассмотрения этап можно сменить в карточке или перетащить сделку между открытыми этапами продаж.</p>
     <script>
     (()=>{
@@ -213,13 +219,13 @@ function routes(u,ctx){
   const pick=k=>rows.filter(x=>k==="all"||x[k]);
   const list=pick(choice).sort((a,b)=>Number(b.late)-Number(a.late)||(a.due||"~").localeCompare(b.due||"~"));
   const link=require("./control").link;
-  const body=`<div class="ctl"><a class="ctl-back" href="/tasks">← Задачи</a><h1>Передачи между подразделениями</h1>
-    <nav class="ctl-tabs">${Object.entries(filters).map(([k,name])=>link("/tasks/routes",q,{state:k},name+" · "+pick(k).length,choice===k)).join("")}</nav>
+  const body=`<div class="ctl routes"><a class="ctl-back" href="/tasks">← Задачи</a><h1>Передачи между подразделениями</h1>
+    <nav class="ctl-tabs flow-focus" aria-label="Участие в передаче">${Object.entries(filters).map(([k,name])=>link("/tasks/routes",q,{state:k},name+" · "+pick(k).length,choice===k)).join("")}</nav>
     ${list.length?list.map(x=>{
       const tag=x.href?"a":"div";
       return `<article><${tag} class="ctl-line" ${x.href?'href="'+esc(x.href)+'"':""}>
-      <span><strong>${esc(x.title)}</strong><br>${esc(x.unit)} · ${esc(x.action)}</span>
-      <span>${x.mine?"Ваш шаг":esc(x.who||"Не назначен")}<br><span class="${x.late?"ferr":"muted"}">${x.due?"Срок "+date(x.due):"Без срока"}${x.at?" · "+days(x.at)+" дн. с передачи":""}</span></span></${tag}></article>`;
+      <span><strong>${esc(x.title)}</strong><span class="route-action">${esc(x.action)}</span><span class="route-unit">${esc(x.unit)}</span></span>
+      <span><span class="route-owner">${x.mine?"Ваш шаг":esc(x.who||"Не назначен")}</span><span class="${x.late?"ferr":"muted"}">${x.due?"Срок "+date(x.due):"Без срока"}${x.at?(days(x.at)?" · "+days(x.at)+" дн. с передачи":" · Передано менее суток назад"):""}</span></span></${tag}></article>`;
     }).join(""):"<p>По этому отбору передач нет.</p>"}
     <nav class="ctl-tabs">${boards(u).map(k=>`<a href="/deals?board=${k}">${names[k]}</a>`).join("")}</nav></div>`;
   return layout({user:u,title:"Передачи",active:"tasks",body});
